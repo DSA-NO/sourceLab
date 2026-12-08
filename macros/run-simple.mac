@@ -12,6 +12,13 @@
 # To run with a specific number of threads (e.g., 16):
 #   ./scripts/run-micromamba.sh run -t 16 -b run-simple.mac
 #
+# To use a different EM physics model (default is option4):
+#   ./scripts/run-micromamba.sh run -p livermore -b run-simple.mac
+#   ./scripts/run-micromamba.sh run -p penelope -b run-simple.mac
+#
+# To disable radioactive decay physics (default is enabled):
+#   ./scripts/run-micromamba.sh run -r off -b run-simple.mac
+#
 # To adjust the number of events, edit the /run/beamOn value below.
 # For high-statistics runs (10M+ events), consider setting threads with -t.
 

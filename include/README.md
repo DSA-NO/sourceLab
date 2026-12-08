@@ -2,7 +2,7 @@
 
 ## Overview
 
-SourceLab is a Geant4 application for simulating radiation dose calculations with a detailed water phantom and scoring regions. The classes in this directory implement the Geant4 user action interface and manage geometry, particle generation, event processing, and output.
+SourceLab is a Geant4 application for simulating a radioactive source capsule and energy deposition in cylindrical phantom consisting either of water or of soft tissue. The classes in this directory implement the Geant4 user action interface and manage geometry, particle generation, event processing, and output.
 
 ## Class Responsibilities
 
