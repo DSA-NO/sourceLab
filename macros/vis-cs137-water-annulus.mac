@@ -1,0 +1,22 @@
+# Cs-137 visual run in a water annulus.
+#
+# Source: Cs-137 ions at rest, uniform distribution
+# Geometry: Water-filled annular phantom
+# Events: 10 (small number for interactive visualization)
+#
+# Run with: ./scripts/run-micromamba.sh run -v vis-cs137-water-annulus.mac
+
+/control/macroPath .:macros:../macros
+
+/sourceLab/geometry/phantomMaterial G4_WATER
+/sourceLab/output/tag cs137-water-annulus-vis
+/sourceLab/output/geometry water-annulus
+
+/control/execute setup-source-geometry.mac
+/vis/open OGL
+/control/execute vis.mac
+
+/control/execute source-cs137.mac
+
+/run/printProgress 1
+/run/beamOn 10

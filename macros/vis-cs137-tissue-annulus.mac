@@ -1,0 +1,22 @@
+# Cs-137 visual run in an ICRP soft-tissue annulus.
+#
+# Source: Cs-137 ions at rest, uniform distribution
+# Geometry: Tissue-filled annular phantom
+# Events: 10 (small number for interactive visualization)
+#
+# Run with: ./scripts/run-micromamba.sh run -v vis-cs137-tissue-annulus.mac
+
+/control/macroPath .:macros:../macros
+
+/sourceLab/geometry/phantomMaterial G4_TISSUE_SOFT_ICRP
+/sourceLab/output/tag cs137-tissue-annulus-vis
+/sourceLab/output/geometry tissue-annulus
+
+/control/execute setup-source-geometry.mac
+/vis/open OGL
+/control/execute vis.mac
+
+/control/execute source-cs137.mac
+
+/run/printProgress 1
+/run/beamOn 10

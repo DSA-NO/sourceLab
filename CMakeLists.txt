@@ -43,6 +43,8 @@ set(SOURCELAB_REQUIRED_MACROS
   gui.mac
   init_vis.mac
   vis.mac
+  vis-cs137-tissue-annulus.mac
+  vis-cs137-water-annulus.mac
   run-simple.mac
   run-cs137-water-annulus.mac
   run-cs137-tissue-annulus.mac
