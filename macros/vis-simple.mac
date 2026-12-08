@@ -1,20 +1,25 @@
-# Simple visual smoke test for sourceLab.
+# Simple Cs-137 visual run in a water annulus.
 #
-# This is the minimal visualization example for interactive inspection of the
+# This is a minimal visualization example for interactive inspection of the
 # water phantom, Cs-137 source, and stainless-steel shell.
+#
+# Source: Cs-137 ions at rest, uniform distribution
+# Geometry: Water-filled annular phantom
+# Events: 10 (small number for interactive visualization)
+#
+# Run with: ./scripts/run-micromamba.sh run -v vis-simple.mac
 
 /control/macroPath .:macros:../macros
 
-# Keep the run in a clean visual smoke-test state.
+/sourceLab/geometry/phantomMaterial G4_WATER
+/sourceLab/output/tag vis-simple
 /sourceLab/output/geometry water-annulus
-/sourceLab/output/region phantom
 
 /control/execute setup-source-geometry.mac
 /vis/open OGL
 /control/execute vis.mac
 
-# Source composition and a short beam for easy viewing.
 /control/execute source-cs137.mac
 
 /run/printProgress 1
-/run/beamOn 5
+/run/beamOn 10

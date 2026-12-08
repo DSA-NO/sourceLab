@@ -1,16 +1,25 @@
-# Simple batch smoke test for sourceLab.
+# Simple Cs-137 batch run in a water annulus.
 #
-# This is the minimal reference run for quick validation of geometry,
-# source composition, and beam delivery without the full reference-suite setup.
+# This is a minimal reference run for quick validation of geometry,
+# source composition, and beam delivery.
 #
-# Keep nested macro resolution robust in both repo-root and build-directory runs.
+# Source: Cs-137 ions at rest, uniform distribution
+# Geometry: Water-filled annular phantom
+# Events: 100 (modify /run/beamOn below to change)
+#
+# Run with: ./scripts/run-micromamba.sh run -b run-simple.mac
+#
+# To run with a specific number of threads (e.g., 16):
+#   ./scripts/run-micromamba.sh run -t 16 -b run-simple.mac
+#
+# To adjust the number of events, edit the /run/beamOn value below.
+# For high-statistics runs (10M+ events), consider setting threads with -t.
+
 /control/macroPath .:macros:../macros
 
-# Output metadata for a quick smoke test.
+/sourceLab/geometry/phantomMaterial G4_WATER
 /sourceLab/output/tag run-simple
 /sourceLab/output/geometry water-annulus
-/sourceLab/output/region phantom
-/sourceLab/output/depth 0 cm
 
 /control/execute setup-source-geometry.mac
 /control/execute source-cs137.mac
