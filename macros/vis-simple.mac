@@ -18,6 +18,8 @@
 #
 # To disable radioactive decay physics (default is enabled):
 #   ./scripts/run-micromamba.sh run -r off -v vis-simple.mac
+#
+# After running, see ANALYSIS.md for how to inspect and analyze the output.
 
 /control/macroPath .:macros:../macros
 

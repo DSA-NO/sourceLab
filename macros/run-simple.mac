@@ -21,6 +21,8 @@
 #
 # To adjust the number of events, edit the /run/beamOn value below.
 # For high-statistics runs (10M+ events), consider setting threads with -t.
+#
+# After running, see ANALYSIS.md for how to inspect and analyze the output.
 
 /control/macroPath .:macros:../macros
 
