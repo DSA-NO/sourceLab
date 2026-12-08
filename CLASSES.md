@@ -23,15 +23,12 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 - **World**: 30 cm (default) cubic air volume
 - **Phantom**: 5 cm (default) height cylindrical water volume
 - **Source**: Central radiation source with configurable shell dimensions
-- **Water Regions**: 5 concentric annuli with varying widths:
-  - 3 thin boundary layers (0.07 mm each) at 11.0–11.07, 20.97–21.04, 40.97–41.04 mm
-  - 2 thick scoring regions (9.9 mm and 19.9 mm) at 11.07–20.97 and 21.04–40.97 mm
-  - Masses range from 0.24 g to 194 g (not equal-mass)
+- **Phantom Regions**: 5 unequal-mass concentric annuli, all used for scoring. See [REFERENCE.md](REFERENCE.md#source-and-phantom-geometry) for their dimensions.
 
 **Configuration Methods**:
 - `SetWorldSize()`, `SetPhantomHeight()`, `SetSourceRadius()`, `SetSourceShellThickness()`
 - `SetPhantomMaterial()` for NIST material selection
-- Interactive commands via `/sourceLab/detector/*`
+- Interactive commands via `/sourceLab/geometry/*`
 
 ---
 
@@ -47,13 +44,13 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 
 **Available Commands**:
 ```
-/sourceLab/detector/setWorldSize <value> <unit>
-/sourceLab/detector/setPhantomHeight <value> <unit>
-/sourceLab/detector/setSourceRadius <value> <unit>
-/sourceLab/detector/setSourceShellThickness <value> <unit>
-/sourceLab/detector/setPhantomMaterial <material>
-/sourceLab/detector/update
-/sourceLab/detector/print
+/sourceLab/geometry/worldSize <value> <unit>
+/sourceLab/geometry/phantomHeight <value> <unit>
+/sourceLab/geometry/sourceRadius <value> <unit>
+/sourceLab/geometry/sourceShellThickness <value> <unit>
+/sourceLab/geometry/phantomMaterial <material>
+/sourceLab/update
+/sourceLab/print
 ```
 
 ---
@@ -309,6 +306,6 @@ SourceLab supports Geant4's multithreading mode:
 
 ## See Also
 
-- [SourceLab README](../README.md) - Project overview and usage
+- [SourceLab README](README.md) - Project overview and usage
 - [Geant4 Documentation](https://geant4.web.cern.ch/support/user_documentation) - Geant4 framework
 - [General Particle Source (GPS)](https://geant4-userdoc.web.cern.ch/UsersGuides/ForApplicationDeveloper/html/Appendix/particleGun.html) - GPS documentation

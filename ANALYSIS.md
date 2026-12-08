@@ -16,6 +16,7 @@ The full path is printed at run end as `Output path:`. The filename is composed 
 - `.root` (extension)
 
 Output is organized by UTC timestamp to prevent overwrites even when running concurrently or repeatedly.
+Set `LAB_OUTPUT_DIR` to change the parent directory; a relative path is resolved from the application's startup directory. If the build's source directory no longer exists, the default is `output/` in the startup directory. Generated results are Git-ignored and are not automatically deleted.
 
 ## Quick Summary Report
 
@@ -139,7 +140,7 @@ Standard metadata for all runs, one row per worker (or one row in sequential mod
 | `EMModel` | string | EM physics model used (`option4`, `livermore`, `penelope`) |
 | `RadioactiveDecay` | string | Decay physics status (`on` or `off`) |
 | `Events` | int | Number of events processed by this worker |
-| `ThreadId` | int | Worker thread ID (0 in sequential mode) |
+| `ThreadId` | int | Geant4 scoring thread ID |
 | `Geant4Version` | string | Geant4 version string |
 | `RandomEngine` | string | Random number engine name |
 | `RandomState` | string | Serialized RNG state at run start |
@@ -174,7 +175,7 @@ Summary per region, one row per region per worker:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `ThreadId` | int | Worker thread ID (0 in sequential mode) |
+| `ThreadId` | int | Geant4 scoring thread ID |
 | `Region` | int | Region copy number (0–4) |
 | `InnerRadiusMm` | double | Region inner radius in mm |
 | `OuterRadiusMm` | double | Region outer radius in mm |
@@ -185,14 +186,18 @@ Summary per region, one row per region per worker:
 
 ### score_statistics (Worker Statistics)
 
-Statistical summary of whole-phantom scores, one row per worker:
+Statistical summary for the whole phantom and each region, with one row per quantity per worker (or per run in sequential mode):
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `ThreadId` | int | Worker thread ID |
-| `Count` | long | Number of non-zero events |
-| `Mean` | double | Mean dose |
-| `M2` | double | Sum of squared deviations (for std dev calculation) |
+| `ThreadId` | int | Scoring thread ID |
+| `Region` | int | -1 for the whole phantom, 0–4 for annuli |
+| `Quantity` | string | `Dose`, `Edep`, or charged `TrackL` |
+| `Events` | int | Number of events, including zero scores |
+| `Mean` | double | Mean score |
+| `M2` | double | Sum of squared deviations from the mean |
+| `StdDev` | double | Sample standard deviation |
+| `StdErr` | double | Standard error of the mean |
 
 ## Unit Conversions
 
@@ -317,3 +322,13 @@ for start in range(0, num_entries, 1000):
     doses = scores["Dose"].array(entry_start=start, entry_stop=stop, library="np")
     # process batch
 ```
+
+## Statistical interpretation
+
+Each `score_statistics` row describes one quantity (`Dose`, `Edep`, or charged `TrackL`) per worker, or the whole run in sequential mode. `Region` is -1 for the whole phantom and 0–4 for the five annuli; columns are `ThreadId`, `Region`, `Quantity`, `Events`, `Mean`, `M2`, `StdDev`, and `StdErr`. Every event is included, including zero scores. `M2` is the sum of squared deviations from the mean; `StdDev = sqrt(M2/(Events-1))` is the sample standard deviation and `StdErr = StdDev/sqrt(Events)` estimates the uncertainty of the per-event mean for independent events. For fewer than two events, `StdDev` and `StdErr` are NaN. Scores use Geant4 internal units; `M2` uses their squares.
+
+For MT output, do not average worker standard deviations or errors. For each region and quantity, combine worker counts, means, and M2 using `N = sum(n_i)`, `mean = sum(n_i*mean_i)/N`, and `M2 = sum(M2_i + n_i*(mean_i-mean)^2)`, ignoring empty workers. Then calculate the run-level standard deviation and standard error as above. The console also prints the combined statistics. Whole-phantom event scores are summed before computing statistics, preserving correlations between regions. These are statistical uncertainties only, not systematic uncertainties or validation of the physics model. `RandomState` records Geant4's serialized engine state at the beginning of each sequential run or MT worker run, providing random-state provenance. It is not a per-event seed log, so it does not by itself guarantee exact replay of a multithreaded run. Run configuration, Geant4/CLHEP versions, thread count, and event scheduling can also affect reproducibility.
+
+## See Also
+
+- [README.md](README.md) - Project overview and getting started guide

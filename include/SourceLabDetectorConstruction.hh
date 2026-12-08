@@ -67,7 +67,7 @@ struct DetectorConfig
 /// - **Origin**: At center of cylindrical phantom
 /// - **Z-axis**: Along phantom cylinder axis
 /// - **Radial**: Concentric cylinders centered on Z-axis
-/// - **Region masses**: Vary significantly (0.24 g to 194 g) due to different radial widths
+/// - **Region masses**: Vary with radius, width, height, and phantom material
 ///
 /// ## Usage Examples
 /// ```cpp
@@ -78,18 +78,16 @@ struct DetectorConfig
 /// detector->SetConfig(config);
 /// 
 /// // Interactive configuration (in Geant4 macro)
-/// /sourceLab/detector/setWorldSize 25 cm
-/// /sourceLab/detector/setPhantomHeight 8 cm
-/// /sourceLab/detector/setSourceRadius 2.5 mm
+/// /sourceLab/geometry/worldSize 25 cm
+/// /sourceLab/geometry/phantomHeight 8 cm
+/// /sourceLab/geometry/sourceRadius 2.5 mm
 /// ```
 ///
 /// ## Detector Properties
 /// - **Phantom Material**: Water (G4_WATER), 1.0 g/cm³
-/// - **Source Material**: Lead (default), or other high-Z material
+/// - **Source Material**: Cs-137 metal
 /// - **World Material**: Air (G4_AIR)
-/// - **Region Structure**: 5 concentric annuli with radii:
-///   - Regions 1 & 3: main scoring regions (~50 and ~190 g each)
-///   - Regions 0, 2, & 4: thin boundary layers (~0.2–0.9 g each)
+/// - **Region Structure**: 5 scoring annuli; regions 0, 2, and 4 are thin
 ///
 /// ## Thread Safety
 /// This class is designed for single-threaded initialization. Geometry must
