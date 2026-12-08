@@ -58,15 +58,16 @@ struct DetectorConfig
 /// 3. **Source**: Radiation source at center (shell geometry)
 /// 4. **Water Regions**: 5 concentric annular scoring volumes
 ///
-/// The phantom is partitioned into equal-mass annular regions. Each region
-/// is instrumented with a sensitive detector that scores dose, energy deposit,
-/// and track length.
+/// The phantom is partitioned into 5 annular regions with varying widths:
+/// 3 thin boundary layers (0.07 mm) and 2 thick scoring regions (9.9 and 19.9 mm).
+/// Each region is instrumented with a sensitive detector that scores dose, energy
+/// deposit, and track length.
 ///
 /// ## Geometry Coordinates
 /// - **Origin**: At center of cylindrical phantom
 /// - **Z-axis**: Along phantom cylinder axis
 /// - **Radial**: Concentric cylinders centered on Z-axis
-/// - **Region masses**: Each water region contains approximately equal mass
+/// - **Region masses**: Vary significantly (0.24 g to 194 g) due to different radial widths
 ///
 /// ## Usage Examples
 /// ```cpp
@@ -86,7 +87,9 @@ struct DetectorConfig
 /// - **Phantom Material**: Water (G4_WATER), 1.0 g/cm³
 /// - **Source Material**: Lead (default), or other high-Z material
 /// - **World Material**: Air (G4_AIR)
-/// - **Region Structure**: 5 equal-mass concentric annuli
+/// - **Region Structure**: 5 concentric annuli with radii:
+///   - Regions 1 & 3: main scoring regions (~50 and ~190 g each)
+///   - Regions 0, 2, & 4: thin boundary layers (~0.2–0.9 g each)
 ///
 /// ## Thread Safety
 /// This class is designed for single-threaded initialization. Geometry must

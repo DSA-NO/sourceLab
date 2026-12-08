@@ -23,7 +23,10 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 - **World**: 30 cm (default) cubic air volume
 - **Phantom**: 5 cm (default) height cylindrical water volume
 - **Source**: Central radiation source with configurable shell dimensions
-- **Water Regions**: 5 equal-mass concentric annuli for dose scoring
+- **Water Regions**: 5 concentric annuli with varying widths:
+  - 3 thin boundary layers (0.07 mm each) at 11.0–11.07, 20.97–21.04, 40.97–41.04 mm
+  - 2 thick scoring regions (9.9 mm and 19.9 mm) at 11.07–20.97 and 21.04–40.97 mm
+  - Masses range from 0.24 g to 194 g (not equal-mass)
 
 **Configuration Methods**:
 - `SetWorldSize()`, `SetPhantomHeight()`, `SetSourceRadius()`, `SetSourceShellThickness()`
