@@ -2,9 +2,15 @@
 #
 # Source: Cs-137 ions at rest, uniform distribution
 # Geometry: Water-filled annular phantom
-# Events: 100
+# Events: 100 (modify /run/beamOn below to change)
 #
 # Run with: ./scripts/run-micromamba.sh run -b run-cs137-water-annulus.mac
+#
+# To run with a specific number of threads (e.g., 16):
+#   ./scripts/run-micromamba.sh run -t 16 -b run-cs137-water-annulus.mac
+#
+# To adjust the number of events, edit the /run/beamOn value below.
+# For high-statistics runs (10M+ events), consider setting threads with -t.
 
 /control/macroPath .:macros:../macros
 
