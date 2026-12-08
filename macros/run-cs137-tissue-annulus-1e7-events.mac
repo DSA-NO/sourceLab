@@ -1,0 +1,15 @@
+# Cs-137 run in an ICRP soft-tissue annulus, 10 million events.
+# Run with: ./scripts/run-micromamba.sh run -t 16 -b run-cs137-tissue-annulus-1e7-events.mac
+# See ANALYSIS.md for how to inspect and analyze the output.
+
+/control/macroPath .:macros:../macros
+
+/sourceLab/geometry/phantomMaterial G4_TISSUE_SOFT_ICRP
+/sourceLab/output/tag cs137-tissue-annulus-1e7-events
+/sourceLab/output/geometry tissue-annulus
+
+/control/execute setup-source-geometry.mac
+/control/execute source-cs137.mac
+
+/run/printProgress 100000
+/run/beamOn 10000000

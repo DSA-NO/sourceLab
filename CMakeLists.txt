@@ -49,6 +49,8 @@ set(SOURCELAB_REQUIRED_MACROS
   run-simple.mac
   run-cs137-water-annulus.mac
   run-cs137-tissue-annulus.mac
+  run-cs137-water-annulus-1e7-events.mac
+  run-cs137-tissue-annulus-1e7-events.mac
   setup-source-geometry.mac
   source-cs137.mac
 )

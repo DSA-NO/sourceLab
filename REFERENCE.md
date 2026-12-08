@@ -152,6 +152,8 @@ Standard run macros demonstrating source-geometry combinations:
 
 - `run-cs137-water-annulus.mac` (Cs-137, water phantom, 100 events)
 - `run-cs137-tissue-annulus.mac` (Cs-137, tissue phantom, 100 events)
+- `run-cs137-water-annulus-1e7-events.mac` (water, 10 million events)
+- `run-cs137-tissue-annulus-1e7-events.mac` (tissue, 10 million events)
 - `run-simple.mac` (a simple water-phantom run)
 
 Run with examples:
