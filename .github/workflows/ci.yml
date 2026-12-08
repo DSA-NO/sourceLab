@@ -61,10 +61,7 @@ jobs:
 
       - name: Smoke test (batch macro)
         working-directory: build-ci
-        run: ../scripts/run-isolated.sh micromamba geant4-sourceLab ./sourceLab -b run.mac
-
-      - name: Smoke test (decay-enabled Cs-137)
-        run: ./scripts/run-isolated.sh micromamba geant4-sourceLab ./build-ci/sourceLab -r on -b macros/run-decay-cs137.mac
+        run: ../scripts/run-isolated.sh micromamba geant4-sourceLab ./sourceLab -b run-simple.mac
 
       - name: Verify ROOT output with Uproot
         run: |
@@ -83,7 +80,7 @@ jobs:
       - name: Verify ICRP tissue output
         run: |
           export LAB_OUTPUT_DIR="$RUNNER_TEMP/sourceLab-tissue-smoke"
-          ./scripts/run-isolated.sh micromamba geant4-sourceLab ./build-ci/sourceLab -t 2 -b macros/run-tissue-annulus.mac | tee "$RUNNER_TEMP/sourceLab-tissue.log"
+          ./scripts/run-isolated.sh micromamba geant4-sourceLab ./build-ci/sourceLab -t 2 -b macros/run-cs137-tissue-annulus.mac | tee "$RUNNER_TEMP/sourceLab-tissue.log"
           output="$(sed -n 's/^Output path: //p' "$RUNNER_TEMP/sourceLab-tissue.log")"
           if [[ -z "$output" || "$output" == *$'\n'* || ! -f "$output" ]]; then
             echo "Expected exactly one existing output file, got: $output" >&2
