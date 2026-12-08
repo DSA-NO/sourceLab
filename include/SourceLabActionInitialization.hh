@@ -5,6 +5,10 @@
 
 #include "globals.hh"
 
+#include <memory>
+
+class G4GeneralParticleSource;
+
 namespace SourceLab
 {
 class SourceLabDetectorConstruction;
@@ -51,7 +55,7 @@ class SourceLabActionInitialization : public G4VUserActionInitialization
       G4bool enableRadioactiveDecay = false);
     
     /// @brief Default destructor.
-    ~SourceLabActionInitialization() override = default;
+    ~SourceLabActionInitialization() override;
 
     /// @brief Set up actions for the master thread (multithreading).
     ///
@@ -74,6 +78,8 @@ class SourceLabActionInitialization : public G4VUserActionInitialization
 
     /// Enable radioactive decay physics.
     G4bool fEnableRadioactiveDecay = false;
+
+    mutable std::unique_ptr<G4GeneralParticleSource> fMasterSource;
 };
 
 }  // namespace SourceLab

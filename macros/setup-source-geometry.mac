@@ -1,14 +1,8 @@
-# Combined source geometry setup and positioning.
-# This macro sets up the inner source capsule geometry (dimensions and positioning)
-# and initializes the detector. The outer annulus scoring regions are configured
-# separately in run-*.mac macros via /sourceLab/output/* commands.
+# Default source capsule and phantom geometry setup.
+# SourceLab derives the annuli and GPS source position from these dimensions.
 #
 # Executed by: run-<source>-<geometry>-annulus.mac
 #
-# Note: This replaces the separate setup-annulus-geometry.mac and
-# position-cs137-cylinder.mac macros since they were always used together
-# and their dimensions must remain synchronized.
-
 /control/macroPath .:macros:../macros
 
 # Source capsule geometry parameters
@@ -17,14 +11,8 @@
 /sourceLab/geometry/sourceRadius 2.375 mm
 /sourceLab/geometry/sourceShellThickness 0.8 mm
 
-# Detector initialization (must occur before source positioning)
+# Detector initialization
 /run/initialize
 
-# Source positioning: uniform distribution in cylindrical volume
-# Dimensions must match the geometry parameters defined above
-/gps/pos/type Volume
-/gps/pos/shape Cylinder
-/gps/pos/centre 0 0 0 cm
-/gps/pos/radius 2.375 mm
-/gps/pos/halfz 2.5 cm
+# The source cylinder's GPS position is configured from the geometry at initialization.
 /gps/ang/type iso

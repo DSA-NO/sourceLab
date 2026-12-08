@@ -1,11 +1,13 @@
 #include "SourceLabDetectorConstruction.hh"
 #include "SourceLabDetectorMessenger.hh"
 
+#include <cmath>
 #include <string>
 
 #include "G4Box.hh"
 #include "G4Element.hh"
 #include "G4Exception.hh"
+#include "G4GeneralParticleSourceData.hh"
 #include "G4Isotope.hh"
 #include "G4LogicalVolume.hh"
 #include "G4Material.hh"
@@ -18,6 +20,7 @@
 #include "G4PhysicalConstants.hh"
 #include "G4SDChargedFilter.hh"
 #include "G4SDManager.hh"
+#include "G4SPSPosDistribution.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4Tubs.hh"
 #include "G4VisAttributes.hh"
@@ -28,6 +31,53 @@ namespace
 {
 const G4double kLayerThickness = 0.07 * mm;
 const G4double kOuterLayerDepth = 30. * mm;
+
+void RequireRange(G4double value, G4double minimum, G4double maximum, const char* name)
+{
+  if (!std::isfinite(value) || value < minimum || value > maximum) {
+    G4ExceptionDescription message;
+    message << name << " must be between " << minimum / mm << " mm and "
+            << maximum / mm << " mm, inclusive.";
+    G4Exception("SourceLabDetectorConstruction", "SourceLabGeometry004", FatalException, message);
+  }
+}
+
+void ValidateDimensions(const DetectorConfig& config)
+{
+  RequireRange(config.worldSize, 10. * cm, 1. * m, "worldSize");
+  RequireRange(config.phantomHeight, 1. * cm, 10. * cm, "phantomHeight");
+  RequireRange(config.sourceRadius, 1. * mm, 10. * mm, "sourceRadius");
+  RequireRange(config.sourceShellThickness, 0.1 * mm, 20. * mm, "sourceShellThickness");
+}
+
+void UpdateSourceDimensions(const DetectorConfig& previous, const DetectorConfig& next)
+{
+  auto* sources = G4GeneralParticleSourceData::Instance();
+  const auto count = sources->GetSourceVectorSize();
+  const auto originalIndex = sources->GetCurrentSourceIdx();
+  for (G4int i = 0; i < count; ++i) {
+    auto* position = sources->GetCurrentSource(i)->GetPosDist();
+    if (position->GetRadius() == previous.sourceRadius) {
+      position->SetRadius(next.sourceRadius);
+    }
+    if (position->GetHalfZ() == previous.phantomHeight / 2.) {
+      position->SetHalfZ(next.phantomHeight / 2.);
+    }
+  }
+  if (count > 0) sources->GetCurrentSource(originalIndex);
+}
+}
+
+void ConfigureSourceGeometry(const DetectorConfig& config)
+{
+  auto* sources = G4GeneralParticleSourceData::Instance();
+  if (sources->GetSourceVectorSize() == 0) return;
+  auto* position = sources->GetCurrentSource()->GetPosDist();
+  position->SetPosDisType("Volume");
+  position->SetPosDisShape("Cylinder");
+  position->SetCentreCoords(G4ThreeVector());
+  position->SetRadius(config.sourceRadius);
+  position->SetHalfZ(config.phantomHeight / 2.);
 }
 
 SourceLabDetectorConstruction::SourceLabDetectorConstruction()
@@ -58,6 +108,8 @@ void SourceLabDetectorConstruction::DefineMaterials()
 
 void SourceLabDetectorConstruction::SetConfig(const DetectorConfig& config)
 {
+  ValidateDimensions(config);
+  UpdateSourceDimensions(fConfig, config);
   fConfig = config;
 }
 
@@ -94,30 +146,30 @@ void SourceLabDetectorConstruction::ConstructSDandField()
 
 void SourceLabDetectorConstruction::SetWorldSize(G4double worldSize)
 {
-  if (worldSize > 0.) {
-    fConfig.worldSize = worldSize;
-  }
+  RequireRange(worldSize, 10. * cm, 1. * m, "worldSize");
+  fConfig.worldSize = worldSize;
 }
 
 void SourceLabDetectorConstruction::SetPhantomHeight(G4double height)
 {
-  if (height > 0.) {
-    fConfig.phantomHeight = height;
-  }
+  RequireRange(height, 1. * cm, 10. * cm, "phantomHeight");
+  auto config = fConfig;
+  config.phantomHeight = height;
+  SetConfig(config);
 }
 
 void SourceLabDetectorConstruction::SetSourceRadius(G4double radius)
 {
-  if (radius > 0.) {
-    fConfig.sourceRadius = radius;
-  }
+  RequireRange(radius, 1. * mm, 10. * mm, "sourceRadius");
+  auto config = fConfig;
+  config.sourceRadius = radius;
+  SetConfig(config);
 }
 
 void SourceLabDetectorConstruction::SetSourceShellThickness(G4double thickness)
 {
-  if (thickness > 0.) {
-    fConfig.sourceShellThickness = thickness;
-  }
+  RequireRange(thickness, 0.1 * mm, 20. * mm, "sourceShellThickness");
+  fConfig.sourceShellThickness = thickness;
 }
 
 void SourceLabDetectorConstruction::SetPhantomMaterial(const G4String& material)
@@ -158,6 +210,7 @@ void SourceLabDetectorConstruction::PrintConfig() const
 
 G4VPhysicalVolume* SourceLabDetectorConstruction::DefineVolumes()
 {
+  ValidateDimensions(fConfig);
   auto* worldMat = G4Material::GetMaterial("G4_AIR");
   if (fConfig.phantomMaterial != "G4_WATER" && fConfig.phantomMaterial != "G4_TISSUE_SOFT_ICRP") {
     G4ExceptionDescription message;
@@ -186,14 +239,12 @@ G4VPhysicalVolume* SourceLabDetectorConstruction::DefineVolumes()
     shellOuterRadius + kOuterLayerDepth - kLayerThickness / 2.,
     shellOuterRadius + kOuterLayerDepth + kLayerThickness / 2.
   };
-  if (fConfig.worldSize <= 0.
-      || fConfig.phantomHeight <= 0.
-      || fConfig.sourceRadius <= 0.
-      || fConfig.sourceShellThickness <= 0.
-      || 2.0 * boundaries.back() > fConfig.worldSize
+  if (2.0 * boundaries.back() > fConfig.worldSize
       || fConfig.phantomHeight > fConfig.worldSize) {
     G4ExceptionDescription message;
-    message << "Geometry dimensions must be positive, and the phantom must fit inside the world.";
+    message << "Phantom must fit inside the world: worldSize is " << fConfig.worldSize / mm
+            << " mm; phantom diameter is " << 2.0 * boundaries.back() / mm
+            << " mm and phantomHeight is " << fConfig.phantomHeight / mm << " mm.";
     G4Exception("SourceLabDetectorConstruction::DefineVolumes", "SourceLabGeometry001", FatalException, message);
     return nullptr;
   }

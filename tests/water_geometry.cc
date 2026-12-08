@@ -38,6 +38,40 @@ int main(int argc, char** argv)
   auto* ui = G4UImanager::GetUIpointer();
   Check(ui->ApplyCommand("/sourceLab/geometry/phantomMaterial invalid") != 0);
   Check(detector.GetConfig().phantomMaterial == "G4_WATER");
+  struct DimensionCase
+  {
+    const char* lower;
+    const char* upper;
+    const char* below;
+    const char* above;
+    G4double SourceLab::DetectorConfig::* field;
+    G4double min;
+    G4double max;
+  };
+  const std::array<DimensionCase, 4> cases{{
+    {"/sourceLab/geometry/worldSize 100 mm", "/sourceLab/geometry/worldSize 1 m",
+     "/sourceLab/geometry/worldSize 99 mm", "/sourceLab/geometry/worldSize 101 cm",
+     &SourceLab::DetectorConfig::worldSize, 10. * cm, 1. * m},
+    {"/sourceLab/geometry/phantomHeight 10 mm", "/sourceLab/geometry/phantomHeight 0.1 m",
+     "/sourceLab/geometry/phantomHeight 9 mm", "/sourceLab/geometry/phantomHeight 101 mm",
+     &SourceLab::DetectorConfig::phantomHeight, 1. * cm, 10. * cm},
+    {"/sourceLab/geometry/sourceRadius 0.1 cm", "/sourceLab/geometry/sourceRadius 1 cm",
+     "/sourceLab/geometry/sourceRadius 0.9 mm", "/sourceLab/geometry/sourceRadius 1.01 cm",
+     &SourceLab::DetectorConfig::sourceRadius, 1. * mm, 10. * mm},
+    {"/sourceLab/geometry/sourceShellThickness 0.01 cm", "/sourceLab/geometry/sourceShellThickness 2 cm",
+     "/sourceLab/geometry/sourceShellThickness 0.09 mm", "/sourceLab/geometry/sourceShellThickness 2.01 cm",
+     &SourceLab::DetectorConfig::sourceShellThickness, 0.1 * mm, 20. * mm}
+  }};
+  for (const auto& test : cases) {
+    Check(ui->ApplyCommand(test.lower) == 0);
+    Check(Close(detector.GetConfig().*(test.field), test.min));
+    Check(ui->ApplyCommand(test.upper) == 0);
+    Check(Close(detector.GetConfig().*(test.field), test.max));
+    Check(ui->ApplyCommand(test.below) != 0);
+    Check(ui->ApplyCommand(test.above) != 0);
+    Check(Close(detector.GetConfig().*(test.field), test.max));
+  }
+  detector.SetConfig(config);
   if (tissue) {
     Check(ui->ApplyCommand("/sourceLab/geometry/phantomMaterial G4_TISSUE_SOFT_ICRP") == 0);
     config = detector.GetConfig();
@@ -45,6 +79,13 @@ int main(int argc, char** argv)
   if (argc > 1 && std::string(argv[1]) == "custom") {
     config.sourceRadius = 3. * mm;
     config.sourceShellThickness = 1.25 * mm;
+    detector.SetConfig(config);
+  }
+  if (argc > 1 && std::string(argv[1]) == "extreme") {
+    config.worldSize = 1. * m;
+    config.phantomHeight = 10. * cm;
+    config.sourceRadius = 10. * mm;
+    config.sourceShellThickness = 20. * mm;
     detector.SetConfig(config);
   }
   auto* world = detector.Construct();

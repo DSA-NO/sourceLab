@@ -33,12 +33,15 @@ struct WaterRegion
 /// Modify before passing to SetConfig() to customize geometry.
 struct DetectorConfig
 {
-  G4double worldSize = 30.0 * cm;              ///< Size of cubic world volume.
-  G4double phantomHeight = 5.0 * cm;           ///< Height of cylindrical water phantom.
-  G4double sourceRadius = 2.375 * mm;          ///< Outer radius of radiation source.
-  G4double sourceShellThickness = 0.8 * mm;    ///< Thickness of source shell material.
+  G4double worldSize = 30.0 * cm;              ///< Cube side length, 10 cm to 1 m.
+  G4double phantomHeight = 5.0 * cm;           ///< Cylinder height, 1 to 10 cm.
+  G4double sourceRadius = 2.375 * mm;          ///< Source cylinder radius, 1 to 10 mm.
+  G4double sourceShellThickness = 0.8 * mm;    ///< Radial shell thickness, 0.1 to 20 mm.
   G4String phantomMaterial = "G4_WATER";       ///< Material name for phantom (from NIST).
 };
+
+/// Initialize the GPS position to the centered source cylinder.
+void ConfigureSourceGeometry(const DetectorConfig& config);
 
 /// @brief Constructs and manages the detector geometry for SourceLab simulations.
 ///
@@ -105,7 +108,7 @@ class SourceLabDetectorConstruction : public G4VUserDetectorConstruction
     /// Default configuration includes:
     /// - 30 cm × 30 cm × 30 cm world volume
     /// - 5 cm height cylindrical water phantom
-    /// - Source shell at center (2.375 mm outer radius, 0.8 mm thickness)
+    /// - Source cylinder radius 2.375 mm, with 0.8 mm shell thickness
     /// - 5 concentric water regions for scoring
     SourceLabDetectorConstruction();
     
@@ -130,7 +133,7 @@ class SourceLabDetectorConstruction : public G4VUserDetectorConstruction
 
     /// @brief Set detector configuration from a configuration struct.
     /// @param config DetectorConfig with all geometric parameters.
-    /// @note Geometry must be rebuilt after configuration changes.
+    /// @note Configure before initialization; the phantom must fit inside the world.
     void SetConfig(const DetectorConfig& config);
     
     /// @brief Get current detector configuration.
@@ -138,27 +141,27 @@ class SourceLabDetectorConstruction : public G4VUserDetectorConstruction
     DetectorConfig GetConfig() const;
 
     /// @brief Set world volume size.
-    /// @param worldSize Half-size of cubic world volume (must be > 0).
+    /// @param worldSize Side length of cubic world volume (10 cm to 1 m, inclusive).
     void SetWorldSize(G4double worldSize);
 
     /// @brief Set phantom height.
-    /// @param height Height of cylindrical phantom (must be > 0).
+    /// @param height Height of cylindrical phantom (1 to 10 cm, inclusive).
     void SetPhantomHeight(G4double height);
 
-    /// @brief Set source shell outer radius.
-    /// @param radius Outer radius of source shell (must be > 0).
+    /// @brief Set source cylinder radius.
+    /// @param radius Source radius (1 to 10 mm, inclusive).
     void SetSourceRadius(G4double radius);
 
     /// @brief Set source shell thickness.
-    /// @param thickness Shell thickness (must be < source radius).
+    /// @param thickness Radial shell thickness (0.1 to 20 mm, inclusive).
     void SetSourceShellThickness(G4double thickness);
 
     /// @brief Set phantom material.
     /// @param material NIST material name (e.g., "G4_WATER", "G4_TISSUE_SOFT_ICRP").
     void SetPhantomMaterial(const G4String& material);
 
-    /// @brief Get world volume half-size.
-    /// @return Half-size in meters.
+    /// @brief Get world volume side length.
+    /// @return Side length in Geant4 internal units.
     G4double GetWorldSize() const;
 
     /// @brief Get water region properties.

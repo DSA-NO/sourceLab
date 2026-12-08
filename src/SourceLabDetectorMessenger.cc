@@ -21,22 +21,30 @@ SourceLabDetectorMessenger::SourceLabDetectorMessenger(SourceLabDetectorConstruc
   fSetWorldSizeCmd->SetGuidance("Set the cubic world side length");
   fSetWorldSizeCmd->SetParameterName("size", false);
   fSetWorldSizeCmd->SetDefaultUnit("cm");
+  fSetWorldSizeCmd->SetRange("size >= 10 && size <= 100");
+  fSetWorldSizeCmd->AvailableForStates(G4State_PreInit);
 
   fSetPhantomHeightCmd = new G4UIcmdWithADoubleAndUnit("/sourceLab/geometry/phantomHeight", this);
   fSetPhantomHeightCmd->SetGuidance("Set the phantom height");
   fSetPhantomHeightCmd->SetParameterName("height", false);
   fSetPhantomHeightCmd->SetDefaultUnit("cm");
+  fSetPhantomHeightCmd->SetRange("height >= 1 && height <= 10");
+  fSetPhantomHeightCmd->AvailableForStates(G4State_PreInit);
 
   fSetSourceRadiusCmd = new G4UIcmdWithADoubleAndUnit("/sourceLab/geometry/sourceRadius", this);
   fSetSourceRadiusCmd->SetGuidance("Set the Cs-137 source radius");
   fSetSourceRadiusCmd->SetParameterName("radius", false);
   fSetSourceRadiusCmd->SetDefaultUnit("mm");
+  fSetSourceRadiusCmd->SetRange("radius >= 1 && radius <= 10");
+  fSetSourceRadiusCmd->AvailableForStates(G4State_PreInit);
 
   fSetSourceShellThicknessCmd =
     new G4UIcmdWithADoubleAndUnit("/sourceLab/geometry/sourceShellThickness", this);
   fSetSourceShellThicknessCmd->SetGuidance("Set the radial stainless-steel source shell thickness");
   fSetSourceShellThicknessCmd->SetParameterName("thickness", false);
   fSetSourceShellThicknessCmd->SetDefaultUnit("mm");
+  fSetSourceShellThicknessCmd->SetRange("thickness >= 0.1 && thickness <= 20");
+  fSetSourceShellThicknessCmd->AvailableForStates(G4State_PreInit);
 
   fSetPhantomMaterialCmd = new G4UIcmdWithAString("/sourceLab/geometry/phantomMaterial", this);
   fSetPhantomMaterialCmd->SetGuidance("Select the phantom material before initialization.");
@@ -46,6 +54,7 @@ SourceLabDetectorMessenger::SourceLabDetectorMessenger(SourceLabDetectorConstruc
 
   fUpdateCmd = new G4UIcommand("/sourceLab/update", this);
   fUpdateCmd->SetGuidance("Update geometry values. Apply this before /run/initialize.");
+  fUpdateCmd->AvailableForStates(G4State_PreInit);
 
   fPrintCmd = new G4UIcommand("/sourceLab/print", this);
   fPrintCmd->SetGuidance("Print the current generic detector configuration.");

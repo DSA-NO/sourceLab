@@ -5,6 +5,9 @@
 #include "SourceLabRunAction.hh"
 #include "SourceLabEventAction.hh"
 
+#include "G4GeneralParticleSource.hh"
+#include "G4Threading.hh"
+
 namespace SourceLab
 {
 
@@ -18,14 +21,22 @@ SourceLabActionInitialization::SourceLabActionInitialization(
 {
 }
 
+SourceLabActionInitialization::~SourceLabActionInitialization() = default;
+
 void SourceLabActionInitialization::BuildForMaster() const
 {
+  fMasterSource = std::make_unique<G4GeneralParticleSource>();
+  ConfigureSourceGeometry(fDetectorConstruction->GetConfig());
   SetUserAction(new SourceLabRunAction(fDetectorConstruction, fEmModel, fEnableRadioactiveDecay));
 }
 
 void SourceLabActionInitialization::Build() const
 {
-  SetUserAction(new SourceLabPrimaryGeneratorAction());
+  auto* generator = new SourceLabPrimaryGeneratorAction();
+  if (!G4Threading::IsMultithreadedApplication()) {
+    ConfigureSourceGeometry(fDetectorConstruction->GetConfig());
+  }
+  SetUserAction(generator);
   auto* runAction = new SourceLabRunAction(fDetectorConstruction, fEmModel, fEnableRadioactiveDecay);
   SetUserAction(runAction);
   SetUserAction(new SourceLabEventAction(runAction));

@@ -41,7 +41,7 @@ sourceLab macros follow a consistent naming convention to distinguish their role
 
 - **Visualization macros**: Use `vis-simple.mac` or a `vis-cs137-*-annulus.mac` entry point for an interactive run. `vis.mac` configures an already-open viewer and is composed by these entry points.
 
-- **`setup-<geometry>-geometry.mac` or `setup-source-geometry.mac`** (geometry and source setup macros): Configuration layers that set detector parameters, source positioning, and call `/run/initialize`. When geometry and source positioning are tightly coupled (dimensions must stay synchronized), they may be combined into a single macro like `setup-source-geometry.mac`. These macros are not meant for direct user execution. Example: `setup-source-geometry.mac` is executed by all `run-cs137-*-annulus.mac` macros and handles both the geometry initialization and source positioning.
+- **`setup-source-geometry.mac`** (geometry setup): Sets the default detector dimensions, initializes the detector, and selects isotropic source directions. SourceLab synchronizes the GPS position with the detector geometry. This setup macro is composed by the run and visualization entry points.
 
 - **`source-*.mac`** (source presets): Particle identity, energy, and spectrum definitions. These macros never call `/run/initialize` or `/run/beamOn`; they are composed into run macros. Examples: `source-cs137.mac`.
 
@@ -63,15 +63,26 @@ The dimensions and phantom material can be set before `/run/initialize` through 
 /sourceLab/geometry/phantomMaterial G4_WATER
 ```
 
+The allowed ranges are inclusive:
+
+| Parameter | Range |
+|---|---|
+| `worldSize` (cube side) | 10 cm–1 m |
+| `phantomHeight` | 1–10 cm |
+| `sourceRadius` | 1–10 mm |
+| `sourceShellThickness` | 0.1–20 mm |
+
+These commands and `/sourceLab/update` are available only in `PreInit`; use a separate invocation to change geometry after initialization. The standard setup macro sets the defaults shown above, so edit or replace it when making a custom run rather than placing overrides before it. Each value must be in range, and the complete phantom must also fit in the world: its diameter is `2 * (sourceRadius + sourceShellThickness + 30.035 mm)`, and its height is `phantomHeight`. Initialization rejects incompatible combinations.
+
 The material choices are `G4_WATER` (the default, 1 g/cm3) and `G4_TISSUE_SOFT_ICRP` (1.03 g/cm3). The command applies to all five annuli and is available only before initialization; use separate runs for water and tissue. `run-cs137-water-annulus.mac` and `run-cs137-tissue-annulus.mac` provide the standard combinations. The `/sourceLab/output/geometry` value is a user-provided label, not a material selector; update that label when adapting an existing run macro.
 
-Dose, energy deposit, and charged track length are scored in five contiguous phantom annuli. Regions 0, 2, and 4 are 0.07 mm thick: region 0 starts immediately outside the steel, and regions 2 and 4 are centered 10 mm and 30 mm outside the steel, respectively. Regions 1 and 3 fill the gaps. All have the phantom height. Region 4 ends at the phantom's outer radius and borders the air world. The radius is derived from the source radius and wall thickness; `/sourceLab/geometry/phantomRadius` has been removed. Initialization rejects a phantom that does not fit inside the world.
+Dose, energy deposit, and charged track length are scored in five contiguous phantom annuli. Their boundaries, measured outward from the shell's outer surface, are 0, 0.07, 9.965, 10.035, 29.965 and 30.035 mm. These offsets stay fixed as the source radius or shell thickness changes. All annuli have the phantom height. Region 4 ends at the phantom's outer radius and borders the air world. The radius is derived from the source radius and wall thickness; `/sourceLab/geometry/phantomRadius` has been removed.
 
 The source, shell, and phantom annuli are separate sibling volumes in the air world. Each primitive dose scorer uses its annulus's mass for the selected material. The existing `phantom` event ntuple and `run` summary contain whole-phantom scores, with dose calculated as total phantom energy deposit divided by total phantom mass. At run end, the mass-weighted sum of the five region doses and the accumulated whole-phantom dose are checked against total phantom energy divided by total mass (relative tolerance `1e-10`, with exact agreement for zero); a mismatch is fatal. Both calculations use the same region hits, so this checks scoring normalization and aggregation rather than independently validating the geometry or physics.
 
 The legacy `water_regions` and `water_region_run` tree names are retained for both materials; see [ANALYSIS.md](ANALYSIS.md) for their schemas. `/sourceLab/output/depth` remains metadata and defaults to `0 cm`.
 
-The default runs sample Cs-137 ions uniformly throughout the inner source cylinder. The GPS radius and half-height in `setup-source-geometry.mac` match the default geometry dimensions. If the source radius or phantom height is changed, update the GPS radius or half-height in that macro to keep them synchronized.
+The default runs sample Cs-137 ions uniformly throughout the inner source cylinder. SourceLab configures the GPS position as a centered, unconfined cylinder and synchronizes its radius and half-height with the geometry. Particle identity, energy, and direction remain configurable with GPS commands. At the start of every run, all GPS sources must match the source cylinder; conflicting `/gps/pos/*` settings are rejected, not silently replaced. Additional GPS sources must also be configured to match.
 
 ## Output metadata and file naming
 

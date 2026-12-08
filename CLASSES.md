@@ -39,7 +39,7 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 - Creates and manages Geant4 UI commands
 - Parses user input from macros and interactive UI
 - Validates parameter ranges
-- Triggers geometry updates when parameters change
+- Restricts geometry changes to before initialization
 - Maintains synchronization between UI and detector state
 
 **Available Commands**:
@@ -62,6 +62,7 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 
 **Responsibilities**:
 - Instantiates primary generator, event, run, and stepping actions
+- Initializes the master GPS position from the detector configuration
 - Configures electromagnetic physics model (option4, Livermore, Penelope)
 - Optionally enables radioactive decay simulation
 - Manages separate action setup for master thread and worker threads (multithreading)
@@ -79,18 +80,18 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 **Responsibilities**:
 - Creates and owns the Geant4 General Particle Source (GPS)
 - Generates primary particles at start of each event
-- Delegates all source configuration to GPS
+- Uses a geometry-matched GPS cylinder; run actions validate its position
+- Delegates particle, energy, and angular configuration to GPS
 
 **Configuration**: Via macro commands (`/gps/*`) in source-*.mac files:
 ```
-# Example: source-co60.mac
+# Example particle configuration
 /gps/particle gamma
-/gps/pos/type Point
-/gps/pos/centre 0 0 0 mm
 /gps/ang/type iso
 /gps/ene/type Mono
 /gps/ene/mono 1.17 MeV
 ```
+See [REFERENCE.md](REFERENCE.md#source-and-phantom-geometry) for geometry limits and GPS position requirements.
 
 ---
 

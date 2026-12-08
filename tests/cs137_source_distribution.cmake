@@ -85,6 +85,141 @@ foreach(macro run-simple.mac run-cs137-water-annulus.mac run-cs137-tissue-annulu
   endif()
 endforeach()
 
+file(WRITE "${TEST_DIR}/custom-source.mac"
+  "/control/macroPath .:macros:../macros\n"
+  "/random/setSeeds 12345 67890\n"
+  "/sourceLab/geometry/worldSize 20 cm\n"
+  "/sourceLab/geometry/phantomHeight 8 cm\n"
+  "/sourceLab/geometry/sourceRadius 5 mm\n"
+  "/sourceLab/geometry/sourceShellThickness 2 mm\n"
+  "/run/initialize\n/control/execute source-cs137.mac\n/gps/verbose 2\n/run/beamOn 50\n")
+set(source_modes Serial)
+if(MT_ENABLED)
+  list(APPEND source_modes MT)
+endif()
+foreach(mode IN LISTS source_modes)
+  set(thread_args)
+  if(mode STREQUAL "MT")
+    set(thread_args -t 2)
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "G4RUN_MANAGER_TYPE=${mode}" "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+            "${APP}" ${thread_args} -b "${TEST_DIR}/custom-source.mac"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(NOT result STREQUAL "0")
+    message(FATAL_ERROR "${mode}: custom source run failed (${result}):\n${output}\n${error}")
+  endif()
+  string(REGEX MATCHALL "Position: \\([-0-9.eE+]+,[-0-9.eE+]+,[-0-9.eE+]+\\)" primaries "${output}")
+  list(LENGTH primaries count)
+  if(NOT count EQUAL 50)
+    message(FATAL_ERROR "${mode}: expected 50 primaries in the custom source, found ${count}:\n${output}")
+  endif()
+  set(radial_span 0)
+  set(axial_span 0)
+  foreach(primary IN LISTS primaries)
+    string(REGEX REPLACE ".*Position: \\(([^,]+),([^,]+),([^\\)]+)\\)$" "\\1" x "${primary}")
+    string(REGEX REPLACE ".*Position: \\(([^,]+),([^,]+),([^\\)]+)\\)$" "\\2" y "${primary}")
+    string(REGEX REPLACE ".*Position: \\(([^,]+),([^,]+),([^\\)]+)\\)$" "\\3" z "${primary}")
+    if(x LESS -5.001 OR x GREATER 5.001 OR y LESS -5.001 OR y GREATER 5.001
+        OR z LESS -40.001 OR z GREATER 40.001)
+      message(FATAL_ERROR "${mode}: primary outside custom source bounds: ${primary}")
+    endif()
+    if(x LESS -2.5 OR x GREATER 2.5 OR y LESS -2.5 OR y GREATER 2.5)
+      math(EXPR radial_span "${radial_span} + 1")
+    endif()
+    if(z LESS -25 OR z GREATER 25)
+      math(EXPR axial_span "${axial_span} + 1")
+    endif()
+  endforeach()
+  if(radial_span LESS 3 OR axial_span LESS 3)
+    message(FATAL_ERROR "${mode}: primary positions do not span the custom cylinder")
+  endif()
+endforeach()
+
+foreach(command IN ITEMS
+    "/gps/pos/type Point"
+    "/gps/pos/radius 1 mm"
+    "/gps/pos/halfz 1 cm"
+    "/gps/pos/centre 1 0 0 mm"
+    "/gps/pos/rot1 0 0 1"
+    "/gps/source/add 1")
+  file(WRITE "${TEST_DIR}/invalid-gps.mac"
+    "/run/initialize\n${command}\n/run/beamOn 1\n")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=Serial "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+            "${APP}" -b "${TEST_DIR}/invalid-gps.mac"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result STREQUAL "0" OR NOT "${output}${error}" MATCHES "must use the centered, unconfined source cylinder")
+    message(FATAL_ERROR "Conflicting GPS command '${command}' was not rejected:\n${output}\n${error}")
+  endif()
+endforeach()
+if(MT_ENABLED)
+  file(WRITE "${TEST_DIR}/invalid-gps-mt.mac"
+    "/run/initialize\n/gps/pos/radius 1 mm\n/run/beamOn 1\n")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=MT "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+            "${APP}" -t 2 -b "${TEST_DIR}/invalid-gps-mt.mac"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result STREQUAL "0" OR NOT "${output}${error}" MATCHES "must use the centered, unconfined source cylinder")
+    message(FATAL_ERROR "MT GPS mismatch was not rejected:\n${output}\n${error}")
+  endif()
+endif()
+
+foreach(setup IN ITEMS
+    "/gps/pos/radius 1 mm\n/sourceLab/geometry/sourceRadius 5 mm\n/run/initialize"
+    "/sourceLab/geometry/sourceRadius 5 mm\n/gps/pos/radius 1 mm\n/run/initialize"
+    "/run/initialize\n/gps/pos/radius 1 mm\n/run/reinitializeGeometry true\n/run/initialize")
+  file(WRITE "${TEST_DIR}/invalid-gps-order.mac" "${setup}\n/run/beamOn 1\n")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=Serial "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+            "${APP}" -b "${TEST_DIR}/invalid-gps-order.mac"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result STREQUAL "0" OR NOT "${output}${error}" MATCHES "must use the centered, unconfined source cylinder")
+    message(FATAL_ERROR "Conflicting GPS position was not rejected for setup:\n${setup}\n${output}\n${error}")
+  endif()
+endforeach()
+
+file(WRITE "${TEST_DIR}/multiple-sources.mac"
+  "/sourceLab/geometry/sourceRadius 5 mm\n/run/initialize\n"
+  "/gps/particle gamma\n/gps/energy 1 MeV\n/gps/source/add 1\n"
+  "/gps/particle gamma\n/gps/energy 1 MeV\n/gps/pos/type Volume\n"
+  "/gps/pos/shape Cylinder\n/gps/pos/radius 5 mm\n/gps/pos/halfz 2.5 cm\n"
+  "/gps/source/set 0\n/run/beamOn 2\n")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=Serial "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+          "${APP}" -b "${TEST_DIR}/multiple-sources.mac"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "Matching GPS sources were rejected:\n${output}\n${error}")
+endif()
+
+file(WRITE "${TEST_DIR}/invalid-world.mac"
+  "/sourceLab/geometry/worldSize 10 cm\n/sourceLab/geometry/sourceRadius 10 mm\n"
+  "/sourceLab/geometry/sourceShellThickness 20 mm\n/run/initialize\n")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=Serial "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+          "${APP}" -b "${TEST_DIR}/invalid-world.mac"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result STREQUAL "0" OR NOT "${output}${error}" MATCHES "Phantom must fit inside the world")
+  message(FATAL_ERROR "Oversized phantom was not rejected:\n${output}\n${error}")
+endif()
+
+foreach(command IN ITEMS
+    "/sourceLab/geometry/worldSize 20 cm"
+    "/sourceLab/geometry/phantomHeight 4 cm"
+    "/sourceLab/geometry/sourceRadius 3 mm"
+    "/sourceLab/geometry/sourceShellThickness 2 mm")
+  file(WRITE "${TEST_DIR}/late-geometry.mac"
+    "/run/initialize\n${command}\n")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=Serial "LAB_OUTPUT_DIR=${TEST_DIR}/output"
+            "${APP}" -b "${TEST_DIR}/late-geometry.mac"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(result STREQUAL "0")
+    message(FATAL_ERROR "Geometry change after initialization was accepted: ${command}\n${output}\n${error}")
+  endif()
+endforeach()
+
 file(WRITE "${TEST_DIR}/late-material.mac"
   "/run/initialize\n/sourceLab/geometry/phantomMaterial G4_TISSUE_SOFT_ICRP\n")
 execute_process(

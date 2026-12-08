@@ -7,7 +7,6 @@ namespace SourceLab
 
 SourceLabPrimaryGeneratorAction::SourceLabPrimaryGeneratorAction()
 {
-  // GPS provides particle generation configured entirely through macros or UI commands.
   fParticleSource = new G4GeneralParticleSource();
 }
 

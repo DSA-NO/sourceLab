@@ -6,6 +6,7 @@
 #include "G4AccumulableManager.hh"
 #include "G4AnalysisManager.hh"
 #include "G4Exception.hh"
+#include "G4GeneralParticleSourceData.hh"
 #include "G4GenericMessenger.hh"
 #include "G4Run.hh"
 #include "G4RunManager.hh"
@@ -62,6 +63,55 @@ bool TryCanonicalSource(const G4String& source, G4String& canonical)
 }
 
 constexpr const char* kSourceCandidates = "unspecified cs137";
+
+void ValidateSourceGeometry(const DetectorConfig& config)
+{
+  auto* sources = G4GeneralParticleSourceData::Instance();
+  const auto count = sources->GetSourceVectorSize();
+  const auto originalIndex = sources->GetCurrentSourceIdx();
+  G4int invalidIndex = -1;
+  std::ostringstream actual;
+  for (G4int i = 0; i < count; ++i) {
+    const auto* position = sources->GetCurrentSource(i)->GetPosDist();
+    const auto tolerance = 1.e-9 * mm;
+    if (position->GetPosDisType() != "Volume"
+        || position->GetPosDisShape() != "Cylinder"
+        || !std::isfinite(position->GetCentreCoords().mag())
+        || position->GetCentreCoords().mag() > tolerance
+        || !std::isfinite(position->GetRadius())
+        || std::abs(position->GetRadius() - config.sourceRadius) > tolerance
+        || !std::isfinite(position->GetHalfZ())
+        || std::abs(position->GetHalfZ() - config.phantomHeight / 2.) > tolerance
+        || !std::isfinite(position->GetRadius0())
+        || std::abs(position->GetRadius0()) > tolerance
+        || !std::isfinite(position->GetRotz().z())
+        || std::abs(std::abs(position->GetRotz().z()) - 1.) > 1.e-12
+        || position->GetConfined()) {
+      invalidIndex = i;
+      actual << " Actual type=" << position->GetPosDisType()
+             << ", shape=" << position->GetPosDisShape()
+             << ", center=" << position->GetCentreCoords()
+             << ", radius=" << position->GetRadius() / mm
+             << " mm, half-height=" << position->GetHalfZ() / mm
+             << " mm, inner radius=" << position->GetRadius0() / mm
+             << " mm, axis=" << position->GetRotz()
+             << ", confined=" << position->GetConfined() << ".";
+      break;
+    }
+  }
+  if (count > 0) sources->GetCurrentSource(originalIndex);
+  if (count == 0 || invalidIndex >= 0) {
+    G4ExceptionDescription message;
+    message << "GPS source " << invalidIndex
+            << " must use the centered, unconfined source cylinder with radius "
+            << config.sourceRadius / mm << " mm and half-height "
+            << config.phantomHeight / 2. / mm
+            << " mm. Remove conflicting /gps/pos commands or match the geometry."
+            << actual.str();
+    G4Exception("SourceLabRunAction::BeginOfRunAction", "SourceLabSource001",
+                FatalException, message);
+  }
+}
 
 // Scientific notation avoids G4BestUnit rounding tiny-but-real values down to a displayed "0".
 G4String ToScientific(G4double value, G4double unit, const G4String& unitLabel)
@@ -257,6 +307,9 @@ G4String SourceLabRunAction::BuildOutputFileName() const
 
 void SourceLabRunAction::BeginOfRunAction(const G4Run* run)
 {
+  if (isMaster) {
+    ValidateSourceGeometry(fDetectorConstruction->GetConfig());
+  }
   auto* accumulableManager = G4AccumulableManager::Instance();
   accumulableManager->Reset();
 
