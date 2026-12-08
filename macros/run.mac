@@ -1,3 +1,0 @@
-# Default batch run: water annulus.
-/control/macroPath .:macros:../macros
-/control/execute run-water-annulus.mac

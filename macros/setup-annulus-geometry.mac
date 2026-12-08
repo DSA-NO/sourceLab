@@ -1,5 +1,11 @@
-# Shared geometry, source, and run setup for the annulus entry points.
+# Shared geometry setup for annulus-based runs.
+# This macro sets up geometry parameters and initializes the detector.
+# Callers must provide source composition via source-*.mac and position-*.mac.
+#
+# Executed by: run-<source>-<geometry>-annulus.mac
+
 /control/macroPath .:macros:../macros
+
 /sourceLab/geometry/worldSize 30 cm
 /sourceLab/geometry/phantomHeight 5 cm
 /sourceLab/geometry/sourceRadius 2.375 mm
@@ -8,6 +14,3 @@
 /sourceLab/output/depth 0 cm
 
 /run/initialize
-/control/execute source-cs137.mac
-/control/execute position-cs137-cylinder.mac
-/run/beamOn 100

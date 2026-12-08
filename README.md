@@ -85,22 +85,23 @@ There are also simple smoke-test macro examples:
 ./scripts/run-micromamba.sh run -v vis-simple.mac
 ```
 
-Choose either annulus material for the same Cs-137 run:
+For explicit source and geometry control, use the fully-named macros:
 
 ```bash
-./scripts/run-micromamba.sh run -b run-water-annulus.mac
-./scripts/run-micromamba.sh run -b run-tissue-annulus.mac
+./scripts/run-micromamba.sh run -b run-cs137-water-annulus.mac
+./scripts/run-micromamba.sh run -b run-cs137-tissue-annulus.mac
 ```
 
-Both entry points execute `run-annulus.mac`, which defines their shared geometry, source and event count. `run.mac` selects the water entry point by default. Change `/run/beamOn` in `run-annulus.mac` to adjust the event count for both.
+Each `run-<source>-<geometry>.mac` name explicitly specifies both the particle source and detector geometry. `run-simple.mac` is an alias for the default: `run-cs137-water-annulus.mac`.
 
-For a higher-statistics Cs-137 water run, use the ten-million-event macro:
+For higher-statistics runs or demonstrations:
 
 ```bash
-./scripts/run-micromamba.sh run -t 16 -b run-cs137-statistics.mac
+./scripts/run-micromamba.sh run -t 16 -b run-cs137-statistics-water-annulus.mac
+./scripts/run-micromamba.sh run -r on -b run-cs137-decay-water-annulus.mac
 ```
 
-It writes `sourceLab-cs137-statistics-10m.root` in a timestamped output folder and records per-event scores and statistical summaries. Adjust `/run/beamOn` in `macros/run-cs137-statistics.mac` to change the event count. For either material, the shared `run-annulus.mac` event count can instead be adjusted as described above. Ten million events is a starting point, not a guarantee of adequate precision; check the reported standard errors for the quantity and regions you care about. Large runs produce correspondingly larger ROOT files.
+The first runs 10 million Cs-137 events across 16 threads and writes `sourceLab-cs137-statistics-10m.root` in a timestamped output folder. The second runs 200 events with radioactive decay physics enabled (use `-r on`) to demonstrate Cs-137 → Ba-137m decay chains. Adjust `/run/beamOn` in each macro to change event counts. Ten million events is a starting point for the statistics macro; check the reported standard errors for the quantity and regions you care about. Large runs produce correspondingly larger ROOT files.
 
 The default batch and visual macros configure Cs-137 ions at rest, sampled uniformly throughout the Cs-137 cylinder:
 
@@ -117,14 +118,32 @@ For an interactive visualization session (use `/run/beamOn 5` to generate events
 Use `-p option4|livermore|penelope` to select the EM sub-model. For example:
 
 ```bash
-./scripts/run-micromamba.sh run -p livermore -b run.mac
+./scripts/run-micromamba.sh run -p livermore -b run-cs137-water-annulus.mac
 ```
 
 Radioactive decay physics is enabled by default. Use `-r on|off` to enable or disable it; with `-r off`, Cs-137 ions will not undergo radioactive decay. For example:
 
 ```bash
-./scripts/run-micromamba.sh run -r off -b run.mac
+./scripts/run-micromamba.sh run -r off -b run-cs137-water-annulus.mac
 ```
+
+## Macro naming conventions
+
+sourceLab macros follow a consistent naming convention to distinguish their role and execution context:
+
+- **`run-<source>-<geometry>.mac`** (batch entry points): Direct simulation runs executable via `./scripts/run-micromamba.sh run -b run-<source>-<geometry>.mac`. **Every run macro explicitly names both the source and geometry**, making simulation intent clear at a glance. Each macro sets output metadata, configures the detector, calls `/run/initialize`, loads source/position presets, and executes `/run/beamOn`. Examples: `run-simple.mac` (alias), `run-cs137-water-annulus.mac`, `run-cs137-tissue-annulus.mac`, `run-cs137-statistics-water-annulus.mac`, `run-cs137-decay-water-annulus.mac`.
+
+- **`vis-*.mac`** (visualization entry points): Interactive visualization runs executable via `./scripts/run-micromamba.sh run -v vis-*.mac`. These macros are identical to `run-*.mac` equivalents but include `/vis/open OGL` and reduced event counts for responsiveness. Examples: `vis-simple.mac`, `vis.mac`.
+
+- **`setup-<geometry>-geometry.mac`** (geometry setup macros): Reusable geometry configuration layers that set detector parameters and call `/run/initialize`, but do NOT specify or execute sources. Callers must provide source composition via `source-*.mac` and `position-*.mac`. These macros are not meant for direct user execution. Example: `setup-annulus-geometry.mac` is executed by all `run-cs137-*-annulus.mac` macros, allowing different sources to reuse the same geometry setup.
+
+- **`source-*.mac`** (source presets): Particle identity, energy, and spectrum definitions. These macros never call `/run/initialize` or `/run/beamOn`; they are composed into run macros. Examples: `source-cs137.mac`.
+
+- **`position-*.mac`** (position presets): Spatial distribution and direction definitions for a source. These macros never call `/run/initialize` or `/run/beamOn`; they are composed into run macros. Examples: `position-cs137-cylinder.mac`.
+
+- **`init_vis.mac`**: Minimal visualization setup for interactive exploration.
+
+**Key principle**: The name of a `run-*.mac` macro fully specifies what is being simulated (source and geometry), making it clear to users what will happen and enabling future expansion to other source/geometry combinations without geometry duplication.
 
 ## Source and phantom geometry
 
@@ -140,7 +159,7 @@ The dimensions and phantom material can be set before `/run/initialize` through 
 /sourceLab/geometry/phantomMaterial G4_WATER
 ```
 
-The material choices are `G4_WATER` (the default, 1 g/cm3) and `G4_TISSUE_SOFT_ICRP` (1.03 g/cm3). The command applies to all five annuli and is available only before initialization; use separate runs for water and tissue. `run-water-annulus.mac` and `run-tissue-annulus.mac` select the materials for the common `run-annulus.mac` setup. The `/sourceLab/output/geometry` value is a user-provided label, not a material selector; update that label when adapting an existing run macro.
+The material choices are `G4_WATER` (the default, 1 g/cm3) and `G4_TISSUE_SOFT_ICRP` (1.03 g/cm3). The command applies to all five annuli and is available only before initialization; use separate runs for water and tissue. `run-cs137-water-annulus.mac` and `run-cs137-tissue-annulus.mac` provide the standard combinations. The `/sourceLab/output/geometry` value is a user-provided label, not a material selector; update that label when adapting an existing run macro.
 
 Dose, energy deposit, and charged track length are scored in five contiguous phantom annuli. Regions 0, 2, and 4 are 0.07 mm thick: region 0 starts immediately outside the steel, and regions 2 and 4 are centered 10 mm and 30 mm outside the steel, respectively. Regions 1 and 3 fill the gaps. All have the phantom height. Region 4 ends at the phantom's outer radius and borders the air world. The radius is derived from the source radius and wall thickness; `/sourceLab/geometry/phantomRadius` has been removed. Initialization rejects a phantom that does not fit inside the world.
 
@@ -148,7 +167,7 @@ The source, shell, and phantom annuli are separate sibling volumes in the air wo
 
 The `water_regions` ntuple contains five rows per event, with `EventId`, `ThreadId`, `Region` (copy numbers 0–4), `Dose`, `Edep`, and `TrackL`. The `water_region_run` ntuple has five rows per run in sequential mode or per worker in MT mode, with `ThreadId`, `Region`, `InnerRadiusMm`, `OuterRadiusMm`, `MassG`, `Dose`, `Edep`, and `TrackL`. These legacy tree names are retained for both materials. Dose, energy, and track-length columns use Geant4 internal units, as in the existing ntuples. Sum each region's run scores across workers; region masses and radii are repeated, not additive. `/sourceLab/output/depth` remains metadata and defaults to `0 cm`.
 
-The default runs and `run-decay-cs137.mac` sample Cs-137 ions uniformly throughout the inner source cylinder. The GPS radius and half-height in `position-cs137-cylinder.mac` match the default geometry dimensions. If the source radius or phantom height is changed, update the GPS radius or half-height to match.
+The default runs and `run-cs137-decay-water-annulus.mac` sample Cs-137 ions uniformly throughout the inner source cylinder. The GPS radius and half-height in `position-cs137-cylinder.mac` match the default geometry dimensions. If the source radius or phantom height is changed, update the GPS radius or half-height to match.
 
 ## Output metadata and file naming
 
@@ -275,10 +294,22 @@ Available source presets:
 - `source-cs137.mac` (Cs-137 decays via Ba-137m)
 - `source.mac` (alias for `source-cs137.mac`)
 
-Small decay example run macro:
+Standard run macros demonstrating source-geometry combinations:
 
-- `run-decay-cs137.mac`
-- run with: `./scripts/run-micromamba.sh run -b run-decay-cs137.mac`
+- `run-cs137-water-annulus.mac` (Cs-137, water phantom, 100 events)
+- `run-cs137-tissue-annulus.mac` (Cs-137, tissue phantom, 100 events)
+- `run-cs137-statistics-water-annulus.mac` (Cs-137, water phantom, 10M events for high statistics)
+- `run-cs137-decay-water-annulus.mac` (Cs-137 with decay, water phantom, 200 events demo)
+- `run-simple.mac` (alias for `run-cs137-water-annulus.mac`, the default)
+
+Run with examples:
+
+```bash
+./scripts/run-micromamba.sh run -b run-cs137-water-annulus.mac
+./scripts/run-micromamba.sh run -b run-cs137-tissue-annulus.mac
+./scripts/run-micromamba.sh run -t 16 -b run-cs137-statistics-water-annulus.mac
+./scripts/run-micromamba.sh run -r on -b run-cs137-decay-water-annulus.mac
+```
 
 Nested macro path robustness:
 

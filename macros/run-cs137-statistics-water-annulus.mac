@@ -1,20 +1,19 @@
 # Ten million Cs-137 decays for a higher-statistics test.
+#
+# Source: Cs-137 ions at rest, uniform distribution
+# Geometry: Water-filled annular phantom
+# Events: 10,000,000
 # Radioactive decay physics is enabled by default.
-# Run with: ./scripts/run-micromamba.sh run -t 16 -b run-cs137-statistics.mac
+#
+# Run with: ./scripts/run-micromamba.sh run -t 16 -b run-cs137-statistics-water-annulus.mac
 
-/sourceLab/geometry/worldSize 30 cm
-/sourceLab/geometry/phantomHeight 5 cm
-/sourceLab/geometry/sourceRadius 2.375 mm
-/sourceLab/geometry/sourceShellThickness 0.8 mm
 /control/macroPath .:macros:../macros
 
+/sourceLab/geometry/phantomMaterial G4_WATER
 /sourceLab/output/tag cs137-statistics-10m
 /sourceLab/output/geometry water-annulus
-/sourceLab/output/region phantom
-/sourceLab/output/depth 0 cm
 
-/run/initialize
-
+/control/execute setup-annulus-geometry.mac
 /control/execute source-cs137.mac
 /control/execute position-cs137-cylinder.mac
 
