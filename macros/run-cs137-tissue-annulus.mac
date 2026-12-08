@@ -12,9 +12,8 @@
 /sourceLab/output/tag cs137-tissue-annulus
 /sourceLab/output/geometry tissue-annulus
 
-/control/execute setup-annulus-geometry.mac
+/control/execute setup-source-geometry.mac
 /control/execute source-cs137.mac
-/control/execute position-cs137-cylinder.mac
 
 /run/printProgress 20
 /run/beamOn 100

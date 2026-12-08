@@ -9,10 +9,10 @@
 /run/verbose 0
 /event/verbose 0
 
-/run/initialize
-/vis/open OGL
-/control/execute vis.mac
 /sourceLab/output/geometry water-annulus
 /sourceLab/output/region phantom
+
+/control/execute setup-source-geometry.mac
+/vis/open OGL
+/control/execute vis.mac
 /control/execute source-cs137.mac
-/control/execute position-cs137-cylinder.mac

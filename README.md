@@ -106,7 +106,7 @@ The first runs 10 million Cs-137 events across 16 threads and writes `sourceLab-
 The default batch and visual macros configure Cs-137 ions at rest, sampled uniformly throughout the Cs-137 cylinder:
 
 - `macros/source-cs137.mac`: Cs-137 identity and energy
-- `macros/position-cs137-cylinder.mac`: cylinder position distribution
+- `macros/setup-source-geometry.mac`: Combined source geometry setup and positioning (replaces separate `setup-annulus-geometry.mac` and `position-cs137-cylinder.mac` macros)
 - `macros/source.mac`: compatibility alias for `source-cs137.mac`
 
 For an interactive visualization session (use `/run/beamOn 5` to generate events):
@@ -135,11 +135,9 @@ sourceLab macros follow a consistent naming convention to distinguish their role
 
 - **`vis-*.mac`** (visualization entry points): Interactive visualization runs executable via `./scripts/run-micromamba.sh run -v vis-*.mac`. These macros are identical to `run-*.mac` equivalents but include `/vis/open OGL` and reduced event counts for responsiveness. Examples: `vis-simple.mac`, `vis.mac`.
 
-- **`setup-<geometry>-geometry.mac`** (geometry setup macros): Reusable geometry configuration layers that set detector parameters and call `/run/initialize`, but do NOT specify or execute sources. Callers must provide source composition via `source-*.mac` and `position-*.mac`. These macros are not meant for direct user execution. Example: `setup-annulus-geometry.mac` is executed by all `run-cs137-*-annulus.mac` macros, allowing different sources to reuse the same geometry setup.
+- **`setup-<geometry>-geometry.mac` or `setup-source-geometry.mac`** (geometry and source setup macros): Configuration layers that set detector parameters, source positioning, and call `/run/initialize`. When geometry and source positioning are tightly coupled (dimensions must stay synchronized), they may be combined into a single macro like `setup-source-geometry.mac`. These macros are not meant for direct user execution. Example: `setup-source-geometry.mac` is executed by all `run-cs137-*-annulus.mac` macros and handles both the geometry initialization and source positioning.
 
 - **`source-*.mac`** (source presets): Particle identity, energy, and spectrum definitions. These macros never call `/run/initialize` or `/run/beamOn`; they are composed into run macros. Examples: `source-cs137.mac`.
-
-- **`position-*.mac`** (position presets): Spatial distribution and direction definitions for a source. These macros never call `/run/initialize` or `/run/beamOn`; they are composed into run macros. Examples: `position-cs137-cylinder.mac`.
 
 - **`init_vis.mac`**: Minimal visualization setup for interactive exploration.
 
@@ -167,7 +165,7 @@ The source, shell, and phantom annuli are separate sibling volumes in the air wo
 
 The `water_regions` ntuple contains five rows per event, with `EventId`, `ThreadId`, `Region` (copy numbers 0–4), `Dose`, `Edep`, and `TrackL`. The `water_region_run` ntuple has five rows per run in sequential mode or per worker in MT mode, with `ThreadId`, `Region`, `InnerRadiusMm`, `OuterRadiusMm`, `MassG`, `Dose`, `Edep`, and `TrackL`. These legacy tree names are retained for both materials. Dose, energy, and track-length columns use Geant4 internal units, as in the existing ntuples. Sum each region's run scores across workers; region masses and radii are repeated, not additive. `/sourceLab/output/depth` remains metadata and defaults to `0 cm`.
 
-The default runs and `run-cs137-decay-water-annulus.mac` sample Cs-137 ions uniformly throughout the inner source cylinder. The GPS radius and half-height in `position-cs137-cylinder.mac` match the default geometry dimensions. If the source radius or phantom height is changed, update the GPS radius or half-height to match.
+The default runs and `run-cs137-decay-water-annulus.mac` sample Cs-137 ions uniformly throughout the inner source cylinder. The GPS radius and half-height in `setup-source-geometry.mac` match the default geometry dimensions. If the source radius or phantom height is changed, update the GPS radius or half-height in that macro to keep them synchronized.
 
 ## Output metadata and file naming
 

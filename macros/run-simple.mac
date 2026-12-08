@@ -6,23 +6,14 @@
 # Keep nested macro resolution robust in both repo-root and build-directory runs.
 /control/macroPath .:macros:../macros
 
-# Minimal geometry setup.
-/sourceLab/geometry/worldSize 30 cm
-/sourceLab/geometry/phantomHeight 5 cm
-/sourceLab/geometry/sourceRadius 2.375 mm
-/sourceLab/geometry/sourceShellThickness 0.8 mm
-
 # Output metadata for a quick smoke test.
 /sourceLab/output/tag run-simple
 /sourceLab/output/geometry water-annulus
 /sourceLab/output/region phantom
 /sourceLab/output/depth 0 cm
 
-/run/initialize
-
-# Source composition pattern: source preset only; no /run/initialize here.
+/control/execute setup-source-geometry.mac
 /control/execute source-cs137.mac
-/control/execute position-cs137-cylinder.mac
 
 /run/printProgress 20
 /run/beamOn 100
