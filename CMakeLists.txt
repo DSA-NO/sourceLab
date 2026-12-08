@@ -47,7 +47,6 @@ set(SOURCELAB_REQUIRED_MACROS
   run-cs137-water-annulus.mac
   run-cs137-tissue-annulus.mac
   run-cs137-statistics-water-annulus.mac
-  run-cs137-decay-water-annulus.mac
   setup-source-geometry.mac
   source-cs137.mac
 )
