@@ -43,10 +43,12 @@ set(SOURCELAB_REQUIRED_MACROS
   gui.mac
   init_vis.mac
   vis.mac
-  run.mac
-  run-water-annulus.mac
-  run-tissue-annulus.mac
-  run-annulus.mac
+  run-simple.mac
+  run-cs137-water-annulus.mac
+  run-cs137-tissue-annulus.mac
+  run-cs137-statistics-water-annulus.mac
+  run-cs137-decay-water-annulus.mac
+  setup-annulus-geometry.mac
   source-cs137.mac
   position-cs137-cylinder.mac
 )
