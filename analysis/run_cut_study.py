@@ -281,7 +281,7 @@ def format_optional(value, format_spec):
     return "n/a" if value is None else format(value, format_spec)
 
 
-def write_summary_markdown(path, jobs, rows, output_dir):
+def write_summary_markdown(path, jobs, rows, output_dir, plots=()):
     whole_phantom_rows = [row for row in rows if row["Region"] == "whole"]
     lines = [
         "# Cs-137 production-cut study",
@@ -306,7 +306,38 @@ def write_summary_markdown(path, jobs, rows, output_dir):
             f"| {format_optional(relative, '.3f')} "
             f"| [{row['Tag']}]({report_path.as_posix()}) |"
         )
+    if plots:
+        lines.extend([
+            "",
+            "## Dose by scoring region",
+            "",
+            "Points show mean dose per event; error bars show +/- one statistical "
+            "standard error when available. Each region has its own vertical scale.",
+        ])
+        for material, plot_path in plots:
+            relative_path = plot_path.relative_to(output_dir).as_posix()
+            lines.extend(["", f"### {material}", "", f"![{material} region doses]({relative_path})"])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_region_plots(csv_path, rows, output_dir):
+    plots = []
+    for material, config in MATERIALS.items():
+        if not any(row["Material"] == config["geant4"] and row["Region"] != "whole"
+                   and row["MeanDosePerEventGy"] is not None for row in rows):
+            continue
+        plot_path = output_dir / f"dose-regions-{material}.svg"
+        result = subprocess.run(
+            ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_cut_study.R"),
+             str(csv_path), config["geant4"], str(plot_path)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(f"Failed to plot {material} region doses:\n{result.stdout}")
+        if not plot_path.is_file():
+            raise RuntimeError(f"Plotting {material} did not produce {plot_path}")
+        plots.append((material, plot_path))
+    return plots
 
 
 def parse_arguments(argv=None):
@@ -458,7 +489,20 @@ def main(argv=None):
     csv_path = output_dir / "summary.csv"
     markdown_path = output_dir / "summary.md"
     write_summary_csv(csv_path, all_rows)
-    write_summary_markdown(markdown_path, jobs, all_rows, output_dir)
+    try:
+        plots = write_region_plots(csv_path, all_rows, output_dir)
+    except (OSError, RuntimeError) as error:
+        write_summary_markdown(markdown_path, jobs, all_rows, output_dir)
+        manifest["status"] = "failed"
+        plot_failure = f"Plot generation failed: {error}"
+        manifest["failure"] = (
+            f"{failure_message}; {plot_failure}" if failure_message else plot_failure
+        )
+        manifest["summary_csv"] = str(csv_path.resolve())
+        manifest["summary_markdown"] = str(markdown_path.resolve())
+        write_manifest(manifest_path, manifest)
+        raise RuntimeError(manifest["failure"]) from error
+    write_summary_markdown(markdown_path, jobs, all_rows, output_dir, plots)
     manifest["status"] = "failed" if failure_message else "completed"
     if failure_message:
         manifest["failure"] = failure_message

@@ -66,7 +66,11 @@ Each study gets a new directory under `output/` (or use `--output-dir`).
 It contains per-run ROOT files, text reports with pooled dose statistics, and
 logs for each run. `summary.csv` contains whole-phantom and per-annulus dose,
 standard deviation, and standard error for every configuration; `summary.md`
-provides a whole-phantom comparison table, and `study.json` records the run
+provides a whole-phantom comparison table and embedded SVG plots of mean dose
+per event versus production cut for every scoring annulus. Each material has
+its own figure, each annulus has its own vertical scale, and symbols distinguish
+EM models. Error bars show one statistical standard error when available; the
+uncertainties do not include systematic effects. `study.json` records the run
 matrix and output paths. Runs stop on the first failure, leaving completed
 results, partial summaries, and a manifest with the failing job.
 

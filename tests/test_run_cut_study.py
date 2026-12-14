@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
@@ -14,6 +15,8 @@ from analysis.run_cut_study import (
     format_optional,
     make_plan,
     render_macro,
+    write_region_plots,
+    write_summary_csv,
     write_summary_markdown,
 )
 
@@ -90,6 +93,53 @@ class CutStudyTests(unittest.TestCase):
             summary = summary_path.read_text(encoding="utf-8")
             self.assertIn("| n/a | n/a | n/a |", summary)
             self.assertEqual(format_optional(None, ".3f"), "n/a")
+
+    def test_plots_show_models_cuts_and_regions_with_missing_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output_dir = Path(directory)
+            rows = []
+            for material in ("G4_WATER", "G4_TISSUE_SOFT_ICRP"):
+                for region in range(5):
+                    for model, cut, mean, stderr in (
+                        ("option4", 0.01, 2e-12, 0.5e-12),
+                        ("penelope", 0.1, 0.0, None),
+                    ):
+                        rows.append({
+                            "Material": material,
+                            "EMModel": model,
+                            "ProductionCutMm": cut,
+                            "Region": region,
+                            "InnerRadiusMm": region + 1,
+                            "OuterRadiusMm": region + 1.07,
+                            "MeanDosePerEventGy": mean,
+                            "StdErrGy": stderr,
+                        })
+            csv_path = output_dir / "summary.csv"
+            write_summary_csv(csv_path, rows)
+
+            plots = write_region_plots(csv_path, rows, output_dir)
+            self.assertEqual([material for material, _ in plots], ["water", "tissue"])
+            for _, plot_path in plots:
+                self.assertIn("<svg", plot_path.read_text(encoding="utf-8"))
+            summary_path = output_dir / "summary.md"
+            write_summary_markdown(summary_path, [], [], output_dir, plots)
+            summary = summary_path.read_text(encoding="utf-8")
+            self.assertIn("![water region doses](dose-regions-water.svg)", summary)
+            self.assertIn("![tissue region doses](dose-regions-tissue.svg)", summary)
+            self.assertIn("Each region has its own vertical scale", summary)
+
+    def test_plot_failure_is_reported(self):
+        row = {
+            "Material": "G4_WATER",
+            "Region": 0,
+            "MeanDosePerEventGy": 1.0,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("analysis.run_cut_study.subprocess.run") as run:
+                run.return_value.returncode = 1
+                run.return_value.stdout = "graphics device error"
+                with self.assertRaisesRegex(RuntimeError, "graphics device error"):
+                    write_region_plots(Path(directory) / "summary.csv", [row], Path(directory))
 
 
 if __name__ == "__main__":
