@@ -12,6 +12,8 @@
 /sourceLab/output/geometry water-annulus
 /sourceLab/output/region phantom
 
+# Baseline production range cut, set before /run/initialize.
+/run/setCut 0.1 mm
 /control/execute setup-source-geometry.mac
 /vis/open OGL
 /control/execute vis.mac

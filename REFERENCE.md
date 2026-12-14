@@ -39,6 +39,8 @@ sourceLab macros follow a consistent naming convention to distinguish their role
 
 - **`run-<source>-<geometry>.mac`** (batch entry points): Direct simulation runs executable via `./scripts/run-micromamba.sh run -b run-<source>-<geometry>.mac`. The explicit names identify the source and geometry. Each macro sets output metadata, configures the detector, calls `/run/initialize`, loads source/position presets, and executes `/run/beamOn`. Examples: `run-cs137-water-annulus.mac` and `run-cs137-tissue-annulus.mac`. `run-simple.mac` is a separate simple water example.
 
+  All batch run macros and visualization entry points that initialize geometry set a baseline 0.1 mm production range cut with `/run/setCut` before initialization. This applies the same default cut to gamma, electron, positron, and proton production; it is not a tracking step limit or a per-annulus cut. `vis.mac` only configures an already-open viewer and does not set physics. Change the cut value when running production-cut sensitivity studies.
+
 - **Visualization macros**: Use `vis-simple.mac` or a `vis-cs137-*-annulus.mac` entry point for an interactive run. `vis.mac` configures an already-open viewer and is composed by these entry points.
 
 - **`setup-source-geometry.mac`** (geometry setup): Sets the default detector dimensions, initializes the detector, and selects isotropic source directions. SourceLab synchronizes the GPS position with the detector geometry. This setup macro is composed by the run and visualization entry points.
