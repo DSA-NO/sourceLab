@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Run and summarize a Cs-137 production-cut and EM-model study."""
+
+import argparse
+import csv
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+BUILD_DIR = PROJECT_ROOT / "build"
+APP = BUILD_DIR / "sourceLab"
+DEFAULT_MODELS = ("option4", "livermore", "penelope")
+DEFAULT_CUTS_MM = (0.1, 0.03, 0.01, 0.003)
+MATERIALS = {
+    "water": {
+        "geant4": "G4_WATER",
+        "macro": "run-cs137-water-annulus-1e7-events.mac",
+    },
+    "tissue": {
+        "geant4": "G4_TISSUE_SOFT_ICRP",
+        "macro": "run-cs137-tissue-annulus-1e7-events.mac",
+    },
+}
+OUTPUT_PATH_RE = re.compile(r"^Output path:\s*(.+?)\s*$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class StudyJob:
+    material: str
+    model: str
+    cut_mm: float
+    events: int
+    tag: str
+    macro: Path
+
+
+def positive_int(value):
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return parsed
+
+
+def positive_float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be a finite positive number")
+    return parsed
+
+
+def cut_label(cut_mm):
+    return format(cut_mm, ".12g").replace(".", "p").replace("-", "m")
+
+
+def render_macro(content, *, cut_mm, tag, events=None):
+    cut_command = re.compile(r"(?m)^/run/setCut[ \t]+\S+[ \t]+\S+[ \t]*$")
+    tag_command = re.compile(r"(?m)^/sourceLab/output/tag[ \t]+\S+[ \t]*$")
+    content, cut_count = cut_command.subn(
+        f"/run/setCut {format(cut_mm, '.12g')} mm", content
+    )
+    content, tag_count = tag_command.subn(f"/sourceLab/output/tag {tag}", content)
+    if cut_count != 1 or tag_count != 1:
+        raise ValueError("Run macro must contain exactly one production cut and output tag.")
+
+    if events is not None:
+        beam_command = re.compile(r"(?m)^/run/beamOn[ \t]+\d+[ \t]*$")
+        content, beam_count = beam_command.subn(f"/run/beamOn {events}", content)
+        if beam_count != 1:
+            raise ValueError("Run macro must contain exactly one /run/beamOn command.")
+
+    cut_position = content.index("/run/setCut ")
+    initialize_position = content.index("/control/execute setup-source-geometry.mac")
+    if cut_position > initialize_position:
+        raise ValueError("Production cut must be set before geometry initialization.")
+    return content
+
+
+def macro_events(content):
+    matches = re.findall(r"(?m)^/run/beamOn[ \t]+(\d+)[ \t]*$", content)
+    if len(matches) != 1:
+        raise ValueError("Run macro must contain exactly one /run/beamOn command.")
+    return int(matches[0])
+
+
+def make_plan(models, cuts_mm, materials, events_override=None):
+    jobs = []
+    for material in materials:
+        template_path = PROJECT_ROOT / "macros" / MATERIALS[material]["macro"]
+        template = template_path.read_text(encoding="utf-8")
+        events = events_override if events_override is not None else macro_events(template)
+        for model in models:
+            for cut_mm in cuts_mm:
+                tag = (
+                    f"cut-study-{material}-{model}-n{events}"
+                    f"-cut-{cut_label(cut_mm)}mm"
+                )
+                render_macro(template, cut_mm=cut_mm, tag=tag, events=events)
+                jobs.append(
+                    StudyJob(
+                        material=material,
+                        model=model,
+                        cut_mm=cut_mm,
+                        events=events,
+                        tag=tag,
+                        macro=template_path,
+                    )
+                )
+    return jobs
+
+
+def default_output_dir():
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    base = PROJECT_ROOT / "output" / f"cut-study-{stamp}"
+    candidate = base
+    suffix = 1
+    while candidate.exists():
+        candidate = base.with_name(f"{base.name}-{suffix}")
+        suffix += 1
+    return candidate
+
+
+def resolve_output_dir(path):
+    if path is None:
+        return default_output_dir()
+    return (path if path.is_absolute() else PROJECT_ROOT / path).resolve()
+
+
+def write_manifest(path, manifest):
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def run_job(job, output_root, log_path, threads=None, events_override=None):
+    template = job.macro.read_text(encoding="utf-8")
+    macro_content = render_macro(
+        template,
+        cut_mm=job.cut_mm,
+        tag=job.tag,
+        events=events_override,
+    )
+    environment = os.environ.copy()
+    environment["LAB_OUTPUT_DIR"] = str(output_root.resolve())
+    command = [str(APP), "-p", job.model]
+    if threads is not None:
+        command.extend(["-t", str(threads)])
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        suffix=".mac",
+        prefix=".cut-study-",
+        dir=BUILD_DIR,
+        delete=False,
+    ) as macro_file:
+        macro_file.write(macro_content)
+        macro_path = Path(macro_file.name)
+
+    try:
+        command.extend(["-b", str(macro_path)])
+        completed = subprocess.run(
+            command,
+            cwd=PROJECT_ROOT,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        log_path.write_text(completed.stdout, encoding="utf-8")
+    finally:
+        macro_path.unlink(missing_ok=True)
+
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"{job.tag} exited with status {completed.returncode}; see {log_path}"
+        )
+    output_paths = OUTPUT_PATH_RE.findall(completed.stdout)
+    if len(output_paths) != 1:
+        raise RuntimeError(
+            f"{job.tag} did not report exactly one ROOT output path; see {log_path}"
+        )
+    root_path = Path(output_paths[0])
+    if not root_path.is_file():
+        raise RuntimeError(f"{job.tag} ROOT output does not exist: {root_path}")
+    return root_path
+
+
+def analyze_job(job, root_path, report_path):
+    from summarize_phantom import (
+        GRAY_IN_GEANT4_UNITS,
+        format_report,
+        summarize,
+    )
+
+    metadata, worker_events, geometry, pooled = summarize(root_path)
+    if metadata["PhantomMaterial"] != MATERIALS[job.material]["geant4"]:
+        raise ValueError(f"{job.tag} output has unexpected phantom material.")
+    if metadata["EMModel"] != job.model:
+        raise ValueError(f"{job.tag} output has unexpected EM model.")
+    if sum(worker_events.values()) != job.events:
+        raise ValueError(f"{job.tag} output has an unexpected event count.")
+    report = (
+        "Cut-study parameters\n"
+        f"  Material: {metadata['PhantomMaterial']}\n"
+        f"  EM model: {job.model}\n"
+        f"  Production range cut: {job.cut_mm:g} mm\n\n"
+        + format_report(root_path, metadata, worker_events, geometry, pooled)
+    )
+    with report_path.open("x", encoding="utf-8") as report_file:
+        report_file.write(report)
+
+    rows = []
+    for region in [-1, *sorted(geometry)]:
+        count, mean, stddev, stderr = pooled[region]
+        inner, outer, mass = geometry.get(region, ("", "", ""))
+        mean_gy = mean / GRAY_IN_GEANT4_UNITS if mean is not None else None
+        stderr_gy = stderr / GRAY_IN_GEANT4_UNITS if stderr is not None else None
+        stddev_gy = stddev / GRAY_IN_GEANT4_UNITS if stddev is not None else None
+        rows.append({
+            "Tag": job.tag,
+            "Material": metadata["PhantomMaterial"],
+            "EMModel": job.model,
+            "ProductionCutMm": job.cut_mm,
+            "Region": "whole" if region == -1 else region,
+            "InnerRadiusMm": inner,
+            "OuterRadiusMm": outer,
+            "MassG": mass,
+            "Events": count,
+            "MeanDosePerEventGy": mean_gy,
+            "SampleStdDevGy": stddev_gy,
+            "StdErrGy": stderr_gy,
+            "RelativeStdErrPct": (
+                100 * stderr / abs(mean)
+                if mean not in (None, 0) and stderr is not None
+                else None
+            ),
+            "TotalDoseGy": mean_gy * count if mean_gy is not None else None,
+            "RootFile": str(root_path.resolve()),
+            "ReportFile": str(report_path.resolve()),
+        })
+    return rows
+
+
+CSV_FIELDS = (
+    "Tag",
+    "Material",
+    "EMModel",
+    "ProductionCutMm",
+    "Region",
+    "InnerRadiusMm",
+    "OuterRadiusMm",
+    "MassG",
+    "Events",
+    "MeanDosePerEventGy",
+    "SampleStdDevGy",
+    "StdErrGy",
+    "RelativeStdErrPct",
+    "TotalDoseGy",
+    "RootFile",
+    "ReportFile",
+)
+
+
+def write_summary_csv(path, rows):
+    with path.open("x", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def format_optional(value, format_spec):
+    return "n/a" if value is None else format(value, format_spec)
+
+
+def write_summary_markdown(path, jobs, rows, output_dir):
+    whole_phantom_rows = [row for row in rows if row["Region"] == "whole"]
+    lines = [
+        "# Cs-137 production-cut study",
+        "",
+        f"- Generated (UTC): {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
+        f"- Completed runs: {len(whole_phantom_rows)}",
+        f"- Events per run: {jobs[0].events if jobs else 0}",
+        "- Individual region-level statistics: `summary.csv`",
+        "- Per-run reports: `reports/`",
+        "",
+        "| Material | EM model | Cut (mm) | Mean whole-phantom dose/event (Gy) | Std. error (Gy) | Relative error (%) | Report |",
+        "|---|---|---:|---:|---:|---:|---|",
+    ]
+    for row in whole_phantom_rows:
+        mean = row["MeanDosePerEventGy"]
+        stderr = row["StdErrGy"]
+        relative = row["RelativeStdErrPct"]
+        report_path = Path(row["ReportFile"]).relative_to(output_dir)
+        lines.append(
+            f"| {row['Material']} | {row['EMModel']} | {row['ProductionCutMm']:g} "
+            f"| {format_optional(mean, '.6e')} | {format_optional(stderr, '.6e')} "
+            f"| {format_optional(relative, '.3f')} "
+            f"| [{row['Tag']}]({report_path.as_posix()}) |"
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Run Cs-137 water/tissue jobs across EM models and production cuts."
+    )
+    parser.add_argument(
+        "--models",
+        nargs="+",
+        choices=DEFAULT_MODELS,
+        default=list(DEFAULT_MODELS),
+        help="EM models to compare (default: all three).",
+    )
+    parser.add_argument(
+        "--cuts",
+        nargs="+",
+        type=positive_float,
+        default=list(DEFAULT_CUTS_MM),
+        metavar="MM",
+        help="Production range cuts in mm (default: 0.1 0.03 0.01 0.003).",
+    )
+    parser.add_argument(
+        "--materials",
+        nargs="+",
+        choices=tuple(MATERIALS),
+        default=list(MATERIALS),
+        help="Phantom materials to run (default: water and tissue).",
+    )
+    parser.add_argument("--threads", type=positive_int, help="Geant4 worker threads per run.")
+    parser.add_argument(
+        "--events",
+        type=positive_int,
+        help="Override the macros' 10-million event count, useful for smoke tests.",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="New output directory (default: output/cut-study-<UTC timestamp>).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the job matrix without starting simulations.",
+    )
+    args = parser.parse_args(argv)
+    if len(set(args.cuts)) != len(args.cuts):
+        parser.error("--cuts values must be unique")
+    if len(set(args.models)) != len(args.models):
+        parser.error("--models values must be unique")
+    if len(set(args.materials)) != len(args.materials):
+        parser.error("--materials values must be unique")
+    return args
+
+
+def main(argv=None):
+    args = parse_arguments(argv)
+    jobs = make_plan(args.models, args.cuts, args.materials, args.events)
+    output_dir = resolve_output_dir(args.output_dir)
+    if args.dry_run:
+        print(f"Would run {len(jobs)} jobs into {output_dir}")
+        for job in jobs:
+            print(
+                f"{job.material:6} {job.model:9} cut={job.cut_mm:g} mm "
+                f"events={job.events} tag={job.tag}"
+            )
+        return 0
+
+    if not os.environ.get("CONDA_PREFIX"):
+        raise RuntimeError(
+            "Run this script inside the sourceLab environment, for example: "
+            "./scripts/run-micromamba.sh exec python analysis/run_cut_study.py"
+        )
+    if not APP.is_file():
+        raise RuntimeError(
+            f"Missing executable {APP}; build sourceLab first with "
+            "./scripts/run-micromamba.sh build"
+        )
+    if output_dir.exists():
+        raise ValueError(f"Output directory already exists; choose a new path: {output_dir}")
+
+    output_dir.mkdir(parents=True)
+    root_output = output_dir / "root"
+    reports_dir = output_dir / "reports"
+    logs_dir = output_dir / "logs"
+    root_output.mkdir()
+    reports_dir.mkdir()
+    logs_dir.mkdir()
+
+    manifest = {
+        "status": "running",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "output_directory": str(output_dir.resolve()),
+        "cuts_mm": args.cuts,
+        "models": args.models,
+        "materials": args.materials,
+        "threads": args.threads,
+        "events_override": args.events,
+        "runs": [
+            {
+                **asdict(job),
+                "macro": job.macro.name,
+                "status": "pending",
+            }
+            for job in jobs
+        ],
+    }
+    manifest_path = output_dir / "study.json"
+    write_manifest(manifest_path, manifest)
+
+    all_rows = []
+    failure_message = None
+    for index, (job, run_record) in enumerate(zip(jobs, manifest["runs"]), start=1):
+        report_path = reports_dir / f"{job.tag}-report.txt"
+        log_path = logs_dir / f"{job.tag}.log"
+        run_record.update({
+            "status": "running",
+            "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "report": str(report_path.resolve()),
+            "log": str(log_path.resolve()),
+        })
+        write_manifest(manifest_path, manifest)
+        try:
+            root_path = run_job(
+                job,
+                root_output,
+                log_path,
+                threads=args.threads,
+                events_override=args.events,
+            )
+            run_record["root"] = str(root_path.resolve())
+            all_rows.extend(analyze_job(job, root_path, report_path))
+        except (KeyError, OSError, RuntimeError, ValueError) as error:
+            run_record.update({
+                "status": "failed",
+                "error": str(error),
+                "finished_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            })
+            failure_message = str(error)
+            write_manifest(manifest_path, manifest)
+            break
+
+        run_record.update({
+            "status": "completed",
+            "finished_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        })
+        write_manifest(manifest_path, manifest)
+        print(f"[{index}/{len(jobs)}] Completed {job.tag}")
+
+    csv_path = output_dir / "summary.csv"
+    markdown_path = output_dir / "summary.md"
+    write_summary_csv(csv_path, all_rows)
+    write_summary_markdown(markdown_path, jobs, all_rows, output_dir)
+    manifest["status"] = "failed" if failure_message else "completed"
+    if failure_message:
+        manifest["failure"] = failure_message
+    manifest["summary_csv"] = str(csv_path.resolve())
+    manifest["summary_markdown"] = str(markdown_path.resolve())
+    write_manifest(manifest_path, manifest)
+    print(f"Study summary: {markdown_path}")
+    print(f"Region statistics: {csv_path}")
+    print(f"Study manifest: {manifest_path}")
+    if failure_message:
+        print(f"ERROR: study stopped on first failed job: {failure_message}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        raise SystemExit(1) from error

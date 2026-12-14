@@ -42,6 +42,40 @@ The script handles:
 - Large files efficiently (reads only metadata and statistics trees)
 - Current five-region and older six-region geometries
 
+## Production-cut and EM-model study
+
+Run the 10-million-event water and tissue macros across the three EM models and
+four production range cuts:
+
+```bash
+./scripts/run-micromamba.sh build
+./scripts/run-micromamba.sh exec python analysis/run_cut_study.py --threads 16
+```
+
+The default matrix is 24 sequential runs: both materials, `option4`,
+`livermore`, and `penelope`, and cuts of `0.1`, `0.03`, `0.01`, and `0.003` mm.
+The application must be built first. For a quick end-to-end check, reduce the
+event count:
+
+```bash
+./scripts/run-micromamba.sh exec python analysis/run_cut_study.py \
+  --models option4 --materials water --cuts 0.01 --events 100 --threads 1
+```
+
+Each study gets a new directory under `output/` (or use `--output-dir`).
+It contains per-run ROOT files, text reports with pooled dose statistics, and
+logs for each run. `summary.csv` contains whole-phantom and per-annulus dose,
+standard deviation, and standard error for every configuration; `summary.md`
+provides a whole-phantom comparison table, and `study.json` records the run
+matrix and output paths. Runs stop on the first failure, leaving completed
+results, partial summaries, and a manifest with the failing job.
+
+Use `--dry-run` to inspect the job matrix without starting simulations. The
+`--models`, `--materials`, and `--cuts` options can select a subset; `--events`
+overrides the macro event count for pilot runs. The cut is applied through
+`/run/setCut` before initialization, and each generated macro has a unique tag
+containing its material, EM model, event count, and cut.
+
 ## Direct Data Access with Python and Uproot
 
 For custom analysis, access the data directly using Python and Uproot (included in the lab environment).

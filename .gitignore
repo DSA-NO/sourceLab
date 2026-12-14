@@ -1,6 +1,7 @@
 build/
 /output/*
 !/output/.gitkeep
+__pycache__/
 CMakeUserPresets.json
 .vscode/
 *.swp
