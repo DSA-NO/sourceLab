@@ -76,9 +76,33 @@ results, partial summaries, and a manifest with the failing job.
 
 Use `--dry-run` to inspect the job matrix without starting simulations. The
 `--models`, `--materials`, and `--cuts` options can select a subset; `--events`
-overrides the macro event count for pilot runs. The cut is applied through
+overrides the macro event count for pilot runs. `--repeats N` runs each selected
+configuration N times (default: 1), multiplying the number of simulations.
+For example:
+
+```bash
+./scripts/run-micromamba.sh exec python analysis/run_cut_study.py \
+  --models option4 --materials water --cuts 0.01 --events 100 \
+  --threads 2 --repeats 3 --base-seed 12345
+```
+
+Each configuration and repeat gets a deterministic, distinct seed pair derived
+from the base seed (default: `12345`), material, EM model, cut, event count,
+and repeat number. The same inputs reproduce the same pairs even when running
+a subset or changing job order; change `--base-seed` for a new study. Duplicate
+pairs within a study are rejected. Different seed pairs are intended to provide
+separate pseudorandom streams, not a mathematical guarantee of non-overlap or
+statistical independence.
+The runner sets `/random/setSeeds` before initialization. Seeds and repeat
+numbers appear in `study.json`, per-run reports, and `summary.csv`; the ROOT
+`runinfo` tree itself does not contain these seed values. Repeats remain
+separate in summaries and plots rather than being pooled; points can overlap.
+Reproducibility also depends on the application, Geant4/CLHEP version, random
+engine, and run configuration.
+
+The cut is applied through
 `/run/setCut` before initialization, and each generated macro has a unique tag
-containing its material, EM model, event count, and cut.
+containing its material, EM model, event count, cut, and repeat number.
 
 ## Direct Data Access with Python and Uproot
 

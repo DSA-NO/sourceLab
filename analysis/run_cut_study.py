@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -19,6 +20,8 @@ BUILD_DIR = PROJECT_ROOT / "build"
 APP = BUILD_DIR / "sourceLab"
 DEFAULT_MODELS = ("option4", "livermore", "penelope")
 DEFAULT_CUTS_MM = (0.1, 0.03, 0.01, 0.003)
+DEFAULT_BASE_SEED = 12345
+MAX_SEED = 2_147_483_646
 MATERIALS = {
     "water": {
         "geant4": "G4_WATER",
@@ -40,6 +43,9 @@ class StudyJob:
     events: int
     tag: str
     macro: Path
+    repeat: int
+    seed1: int
+    seed2: int
 
 
 def positive_int(value):
@@ -60,7 +66,9 @@ def cut_label(cut_mm):
     return format(cut_mm, ".12g").replace(".", "p").replace("-", "m")
 
 
-def render_macro(content, *, cut_mm, tag, events=None):
+def render_macro(content, *, cut_mm, tag, seed1, seed2, events=None):
+    if re.search(r"(?m)^\s*/random/setSeeds(?:\s|$)", content):
+        raise ValueError("Run macro must not override the study's random seeds.")
     cut_command = re.compile(r"(?m)^/run/setCut[ \t]+\S+[ \t]+\S+[ \t]*$")
     tag_command = re.compile(r"(?m)^/sourceLab/output/tag[ \t]+\S+[ \t]*$")
     content, cut_count = cut_command.subn(
@@ -80,7 +88,7 @@ def render_macro(content, *, cut_mm, tag, events=None):
     initialize_position = content.index("/control/execute setup-source-geometry.mac")
     if cut_position > initialize_position:
         raise ValueError("Production cut must be set before geometry initialization.")
-    return content
+    return f"/random/setSeeds {seed1} {seed2}\n" + content
 
 
 def macro_events(content):
@@ -90,29 +98,53 @@ def macro_events(content):
     return int(matches[0])
 
 
-def make_plan(models, cuts_mm, materials, events_override=None):
+def job_seeds(base_seed, material, model, cut_mm, events, repeat):
+    identity = f"{base_seed}:{material}:{model}:{float(cut_mm).hex()}:{events}:{repeat}"
+    digest = hashlib.sha256(identity.encode("ascii")).digest()
+    return (
+        int.from_bytes(digest[:8], "big") % MAX_SEED + 1,
+        int.from_bytes(digest[8:16], "big") % MAX_SEED + 1,
+    )
+
+
+def make_plan(models, cuts_mm, materials, events_override=None, repeats=1,
+              base_seed=DEFAULT_BASE_SEED):
     jobs = []
+    seen_seeds = set()
+    seen_tags = set()
     for material in materials:
         template_path = PROJECT_ROOT / "macros" / MATERIALS[material]["macro"]
         template = template_path.read_text(encoding="utf-8")
         events = events_override if events_override is not None else macro_events(template)
         for model in models:
             for cut_mm in cuts_mm:
-                tag = (
-                    f"cut-study-{material}-{model}-n{events}"
-                    f"-cut-{cut_label(cut_mm)}mm"
-                )
-                render_macro(template, cut_mm=cut_mm, tag=tag, events=events)
-                jobs.append(
-                    StudyJob(
-                        material=material,
-                        model=model,
-                        cut_mm=cut_mm,
-                        events=events,
-                        tag=tag,
-                        macro=template_path,
+                for repeat in range(1, repeats + 1):
+                    tag = (
+                        f"cut-study-{material}-{model}-n{events}"
+                        f"-cut-{cut_label(cut_mm)}mm-rep{repeat}"
                     )
-                )
+                    seed1, seed2 = job_seeds(base_seed, material, model, cut_mm, events, repeat)
+                    if (seed1, seed2) in seen_seeds:
+                        raise ValueError(f"Duplicate random seed pair for {tag}; change --base-seed.")
+                    if tag in seen_tags:
+                        raise ValueError(f"Duplicate run tag {tag}; check the selected cuts.")
+                    seen_seeds.add((seed1, seed2))
+                    seen_tags.add(tag)
+                    render_macro(template, cut_mm=cut_mm, tag=tag, events=events,
+                                 seed1=seed1, seed2=seed2)
+                    jobs.append(
+                        StudyJob(
+                            material=material,
+                            model=model,
+                            cut_mm=cut_mm,
+                            events=events,
+                            tag=tag,
+                            macro=template_path,
+                            repeat=repeat,
+                            seed1=seed1,
+                            seed2=seed2,
+                        )
+                    )
     return jobs
 
 
@@ -143,6 +175,8 @@ def run_job(job, output_root, log_path, threads=None, events_override=None):
         template,
         cut_mm=job.cut_mm,
         tag=job.tag,
+        seed1=job.seed1,
+        seed2=job.seed2,
         events=events_override,
     )
     environment = os.environ.copy()
@@ -212,7 +246,9 @@ def analyze_job(job, root_path, report_path):
         "Cut-study parameters\n"
         f"  Material: {metadata['PhantomMaterial']}\n"
         f"  EM model: {job.model}\n"
-        f"  Production range cut: {job.cut_mm:g} mm\n\n"
+        f"  Production range cut: {job.cut_mm:g} mm\n"
+        f"  Repeat: {job.repeat}\n"
+        f"  Random seeds: {job.seed1} {job.seed2}\n\n"
         + format_report(root_path, metadata, worker_events, geometry, pooled)
     )
     with report_path.open("x", encoding="utf-8") as report_file:
@@ -230,6 +266,9 @@ def analyze_job(job, root_path, report_path):
             "Material": metadata["PhantomMaterial"],
             "EMModel": job.model,
             "ProductionCutMm": job.cut_mm,
+            "Repeat": job.repeat,
+            "Seed1": job.seed1,
+            "Seed2": job.seed2,
             "Region": "whole" if region == -1 else region,
             "InnerRadiusMm": inner,
             "OuterRadiusMm": outer,
@@ -255,6 +294,9 @@ CSV_FIELDS = (
     "Material",
     "EMModel",
     "ProductionCutMm",
+    "Repeat",
+    "Seed1",
+    "Seed2",
     "Region",
     "InnerRadiusMm",
     "OuterRadiusMm",
@@ -292,8 +334,8 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=()):
         "- Individual region-level statistics: `summary.csv`",
         "- Per-run reports: `reports/`",
         "",
-        "| Material | EM model | Cut (mm) | Mean whole-phantom dose/event (Gy) | Std. error (Gy) | Relative error (%) | Report |",
-        "|---|---|---:|---:|---:|---:|---|",
+        "| Material | EM model | Cut (mm) | Repeat | Mean whole-phantom dose/event (Gy) | Std. error (Gy) | Relative error (%) | Report |",
+        "|---|---|---:|---:|---:|---:|---:|---|",
     ]
     for row in whole_phantom_rows:
         mean = row["MeanDosePerEventGy"]
@@ -302,6 +344,7 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=()):
         report_path = Path(row["ReportFile"]).relative_to(output_dir)
         lines.append(
             f"| {row['Material']} | {row['EMModel']} | {row['ProductionCutMm']:g} "
+            f"| {row['Repeat']} "
             f"| {format_optional(mean, '.6e')} | {format_optional(stderr, '.6e')} "
             f"| {format_optional(relative, '.3f')} "
             f"| [{row['Tag']}]({report_path.as_posix()}) |"
@@ -312,7 +355,8 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=()):
             "## Dose by scoring region",
             "",
             "Points show mean dose per event; error bars show +/- one statistical "
-            "standard error when available. Each region has its own vertical scale.",
+            "standard error when available. Each region has its own vertical scale. "
+            "Repeats are plotted separately and can overlap.",
         ])
         for material, plot_path in plots:
             relative_path = plot_path.relative_to(output_dir).as_posix()
@@ -368,6 +412,14 @@ def parse_arguments(argv=None):
     )
     parser.add_argument("--threads", type=positive_int, help="Geant4 worker threads per run.")
     parser.add_argument(
+        "--repeats", type=positive_int, default=1,
+        help="Number of separately seeded runs per configuration (default: 1).",
+    )
+    parser.add_argument(
+        "--base-seed", type=positive_int, default=DEFAULT_BASE_SEED,
+        help=f"Base for deterministic run seeds (default: {DEFAULT_BASE_SEED}).",
+    )
+    parser.add_argument(
         "--events",
         type=positive_int,
         help="Override the macros' 10-million event count, useful for smoke tests.",
@@ -394,14 +446,16 @@ def parse_arguments(argv=None):
 
 def main(argv=None):
     args = parse_arguments(argv)
-    jobs = make_plan(args.models, args.cuts, args.materials, args.events)
+    jobs = make_plan(args.models, args.cuts, args.materials, args.events,
+                     repeats=args.repeats, base_seed=args.base_seed)
     output_dir = resolve_output_dir(args.output_dir)
     if args.dry_run:
         print(f"Would run {len(jobs)} jobs into {output_dir}")
         for job in jobs:
             print(
                 f"{job.material:6} {job.model:9} cut={job.cut_mm:g} mm "
-                f"events={job.events} tag={job.tag}"
+                f"events={job.events} repeat={job.repeat} seeds={job.seed1},{job.seed2} "
+                f"tag={job.tag}"
             )
         return 0
 
@@ -435,6 +489,8 @@ def main(argv=None):
         "materials": args.materials,
         "threads": args.threads,
         "events_override": args.events,
+        "base_seed": args.base_seed,
+        "repeats": args.repeats,
         "runs": [
             {
                 **asdict(job),
