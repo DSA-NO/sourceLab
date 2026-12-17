@@ -21,7 +21,7 @@ def pooled_statistics(rows):
         if n == 0:
             continue
         if not math.isfinite(worker_mean) or not math.isfinite(worker_m2) or worker_m2 < 0:
-            raise ValueError("A worker has invalid dose statistics")
+            raise ValueError("A worker has invalid score statistics")
         total = count + n
         delta = worker_mean - mean
         m2 += worker_m2 + delta * delta * count * n / total
@@ -34,7 +34,7 @@ def pooled_statistics(rows):
     return count, mean, stddev, stderr
 
 
-def summarize(input_path):
+def summarize_scores(input_path, quantities):
     with uproot.open(input_path) as root_file:
         info_tree = root_file["runinfo"]
         fields = (
@@ -113,36 +113,86 @@ def summarize(input_path):
             ["ThreadId", "Region", "Quantity", "Events", "Mean", "M2"],
             library="np",
         )
-        stats = {}
+        stats = {quantity: {} for quantity in quantities}
         for thread, region, quantity, events, mean, m2 in zip(
             stats_rows["ThreadId"], stats_rows["Region"], stats_rows["Quantity"],
             stats_rows["Events"], stats_rows["Mean"], stats_rows["M2"],
         ):
-            if quantity != "Dose":
+            if quantity not in stats:
                 continue
             thread, region, events = int(thread), int(region), int(events)
             if thread not in worker_events or region not in {-1, *geometry}:
-                raise ValueError("Dose statistics have an unknown worker or region")
+                raise ValueError(f"{quantity} statistics have an unknown worker or region")
             if events != worker_events[thread]:
-                raise ValueError(f"Dose event count differs for worker {thread}, region {region}")
-            workers = stats.setdefault(region, {})
+                raise ValueError(f"{quantity} event count differs for worker {thread}, region {region}")
+            workers = stats[quantity].setdefault(region, {})
             if thread in workers:
-                raise ValueError(f"Duplicate dose statistics for worker {thread}, region {region}")
+                raise ValueError(f"Duplicate {quantity} statistics for worker {thread}, region {region}")
             workers[thread] = (events, float(mean), float(m2))
-        if set(stats) != {-1, *geometry} or any(
-            set(workers) != set(worker_events) for workers in stats.values()
-        ):
-            raise ValueError("score_statistics is missing worker or region dose rows")
-
-        pooled = {
-            region: pooled_statistics(workers.values())
-            for region, workers in stats.items()
-        }
+        pooled = {}
+        for quantity, regions in stats.items():
+            if set(regions) != {-1, *geometry} or any(
+                set(workers) != set(worker_events) for workers in regions.values()
+            ):
+                raise ValueError(f"score_statistics is missing worker or region {quantity} rows")
+            pooled[quantity] = {
+                region: pooled_statistics(workers.values())
+                for region, workers in regions.items()
+            }
 
     return metadata, worker_events, geometry, pooled
 
 
-def format_report(input_path, metadata, worker_events, geometry, pooled):
+def summarize(input_path):
+    metadata, worker_events, geometry, pooled = summarize_scores(input_path, ("Dose",))
+    return metadata, worker_events, geometry, pooled["Dose"]
+
+
+def summarize_fluence(input_path, worker_events, geometry):
+    with uproot.open(input_path) as root_file:
+        rows = root_file["fluence_statistics"].arrays(
+            ["ThreadId", "Region", "Particle", "Bin", "LowerEnergyKeV",
+             "UpperEnergyKeV", "Events", "Mean", "M2"], library="np"
+        )
+    grouped = {}
+    edges = {}
+    for thread, region, particle, bin_id, lower, upper, events, mean, m2 in zip(
+        rows["ThreadId"], rows["Region"], rows["Particle"], rows["Bin"],
+        rows["LowerEnergyKeV"], rows["UpperEnergyKeV"], rows["Events"],
+        rows["Mean"], rows["M2"],
+    ):
+        thread, region, bin_id, events = int(thread), int(region), int(bin_id), int(events)
+        lower, upper = float(lower), float(upper)
+        if (thread not in worker_events or region not in geometry
+                or particle not in ("gamma", "e-") or bin_id not in range(-1, 82)):
+            raise ValueError("Fluence statistics have an unknown worker, region, particle, or bin")
+        if events != worker_events[thread]:
+            raise ValueError(f"Fluence event count differs for worker {thread}, region {region}")
+        if not math.isfinite(lower) or not math.isfinite(upper):
+            raise ValueError(f"Fluence bin {bin_id} has invalid energy bounds")
+        bounds = (lower, upper)
+        if bin_id in edges and bounds != edges[bin_id]:
+            raise ValueError(f"Fluence bin {bin_id} bounds differ between rows")
+        edges[bin_id] = bounds
+        workers = grouped.setdefault((particle, region, bin_id), {})
+        if thread in workers:
+            raise ValueError("Duplicate fluence statistics for worker, region, particle, and bin")
+        workers[thread] = (events, float(mean), float(m2))
+    expected = {(particle, region, bin_id) for particle in ("gamma", "e-")
+                for region in geometry for bin_id in range(-1, 82)}
+    if set(grouped) != expected or any(set(workers) != set(worker_events) for workers in grouped.values()):
+        raise ValueError("fluence_statistics is missing worker, region, particle, or bin rows")
+    if (edges[-1] != (0., -1.) or edges[0][0] != 0. or edges[81][1] != -1.
+            or any(edges[i][0] >= edges[i][1] for i in range(81))
+            or any(edges[i][1] != edges[i + 1][0] for i in range(81))):
+        raise ValueError("Fluence energy bins are not contiguous or have invalid bounds")
+    return {
+        key: (edges[key[2]], pooled_statistics(workers.values()))
+        for key, workers in grouped.items()
+    }
+
+
+def format_report(input_path, metadata, worker_events, geometry, pooled, additional_scores=None):
     material = metadata["PhantomMaterial"]
     medium = "ICRP soft tissue" if material == "G4_TISSUE_SOFT_ICRP" else "water"
     region_label = "ICRP soft tissue" if material == "G4_TISSUE_SOFT_ICRP" else "Water"
@@ -167,33 +217,34 @@ def format_report(input_path, metadata, worker_events, geometry, pooled):
         "  Events per stream (thread ID: events): "
         + ", ".join(f"{thread}: {worker_events[thread]}" for thread in sorted(worker_events)),
         f"  Random states: {metadata['RandomStateStatus']}",
-        "",
-        "Dose statistics (pooled across scoring streams; zero-score events included)",
     ]
 
-    for region in [-1, *sorted(geometry)]:
-        count, mean, stddev, stderr = pooled[region]
-        if region == -1:
-            lines.append(f"\nWhole {medium} phantom")
-        else:
-            inner, outer, mass = geometry[region]
-            lines.append(f"\n{region_label} region {region}: {inner:g}-{outer:g} mm; mass {mass:g} g")
-        lines.append(f"  Events: {count}")
-        if mean is None:
-            lines.append("  Dose statistics: undefined (no events)")
-            continue
-        mean_gy = mean / GRAY_IN_GEANT4_UNITS
-        lines.append(f"  Total dose: {mean_gy * count:.6e} Gy")
-        lines.append(f"  Mean dose per event: {mean_gy:.6e} Gy")
-        if stddev is None or stderr is None:
-            lines.append("  Standard deviation and standard error: undefined (fewer than two events)")
-            continue
-        lines.append(f"  Sample standard deviation: {stddev / GRAY_IN_GEANT4_UNITS:.6e} Gy")
-        lines.append(f"  Standard error of mean: {stderr / GRAY_IN_GEANT4_UNITS:.6e} Gy")
-        if mean != 0:
-            lines.append(f"  Relative standard error: {100 * stderr / abs(mean):.3f}%")
-        else:
-            lines.append("  Relative standard error: undefined (zero mean)")
+    scores = [("Dose", "Gy", pooled, 1 / GRAY_IN_GEANT4_UNITS)]
+    scores.extend((label, unit, regions, 1) for label, unit, regions in additional_scores or ())
+    for label, unit, regions, scale in scores:
+        lines.extend(["", f"{label} statistics (pooled across scoring streams; zero-score events included)"])
+        for region in [-1, *sorted(geometry)]:
+            count, mean, stddev, stderr = regions[region]
+            if region == -1:
+                lines.append(f"\nWhole {medium} phantom")
+            else:
+                inner, outer, mass = geometry[region]
+                lines.append(f"\n{region_label} region {region}: {inner:g}-{outer:g} mm; mass {mass:g} g")
+            lines.append(f"  Events: {count}")
+            if mean is None:
+                lines.append(f"  {label} statistics: undefined (no events)")
+                continue
+            lines.append(f"  Total {label.lower()}: {mean * scale * count:.6e} {unit}")
+            lines.append(f"  Mean {label.lower()} per event: {mean * scale:.6e} {unit}")
+            if stddev is None or stderr is None:
+                lines.append("  Standard deviation and standard error: undefined (fewer than two events)")
+                continue
+            lines.append(f"  Sample standard deviation: {stddev * scale:.6e} {unit}")
+            lines.append(f"  Standard error of mean: {stderr * scale:.6e} {unit}")
+            if mean != 0:
+                lines.append(f"  Relative standard error: {100 * stderr / abs(mean):.3f}%")
+            else:
+                lines.append("  Relative standard error: undefined (zero mean)")
 
     lines.extend([
         "",

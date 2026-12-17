@@ -112,6 +112,8 @@ class SourceLabEventAction : public G4UserEventAction
 
     /// Collection ID for phantom track length (cached for efficiency).
     G4int fPhantomTrackLengthCollectionID = -1;
+    G4int fPhotonFluenceCollectionID = -1;
+    G4int fElectronFluenceCollectionID = -1;
 
     /// Total dose accumulated in this event (Gy).
     G4double fEventDose = 0.0;

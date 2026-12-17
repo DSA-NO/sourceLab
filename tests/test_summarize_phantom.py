@@ -16,7 +16,8 @@ from summarize_phantom import pooled_statistics
 
 def write_fixture(
     path, *, bad_counts=False, bad_geometry=False, include_random_state=True,
-    region_count=5, missing_region=None, phantom_material=None,
+    region_count=5, missing_region=None, phantom_material=None, quantities=("Dose",),
+    missing_score=None, include_fluence=False, missing_fluence=None,
 ):
     threads = [0, 1, 2]
     counts = [3, 2, 0]
@@ -48,16 +49,26 @@ def write_fixture(
         "ThreadId", "Region", "InnerRadiusMm", "OuterRadiusMm", "MassG"
     )}
     stats = {name: [] for name in ("ThreadId", "Region", "Quantity", "Events", "Mean", "M2")}
+    fluence = {name: [] for name in (
+        "ThreadId", "Region", "Particle", "Bin", "LowerEnergyKeV",
+        "UpperEnergyKeV", "Events", "Mean", "M2"
+    )}
+    edges = [0.1 * (2000.0 / 0.1)**(i / 80) for i in range(81)]
+    edges[0], edges[-1] = 0.1, 2000.0
     for thread, count in zip(threads, counts):
         for region in range(-1, region_count):
             if region == missing_region:
                 continue
-            stats["ThreadId"].append(thread)
-            stats["Region"].append(region)
-            stats["Quantity"].append("Dose")
-            stats["Events"].append(count + (bad_counts and thread == 1 and region == 4))
-            stats["Mean"].append(([2e-12, 12e-12, math.nan])[thread])
-            stats["M2"].append(([8e-24, 8e-24, 0.0])[thread])
+            for quantity in quantities:
+                if missing_score == (quantity, thread, region):
+                    continue
+                scale = {"Dose": 1e-12, "Edep": 1.0, "TrackL": 2.0}[quantity]
+                stats["ThreadId"].append(thread)
+                stats["Region"].append(region)
+                stats["Quantity"].append(quantity)
+                stats["Events"].append(count + (bad_counts and thread == 1 and region == 4))
+                stats["Mean"].append(([2.0, 12.0, math.nan])[thread] * scale)
+                stats["M2"].append(([8.0, 8.0, 0.0])[thread] * scale**2)
             if region >= 0:
                 geometry["ThreadId"].append(thread)
                 geometry["Region"].append(region)
@@ -66,6 +77,27 @@ def write_fixture(
                 geometry["MassG"].append(
                     2.0 if bad_geometry and thread == 1 and region == 4 else 1.0
                 )
+                if include_fluence:
+                    for particle, scale in (("gamma", 0.01), ("e-", 0.02)):
+                        for bin_id in range(-1, 82):
+                            if missing_fluence == (particle, thread, region, bin_id):
+                                continue
+                            fluence["ThreadId"].append(thread)
+                            fluence["Region"].append(region)
+                            fluence["Particle"].append(particle)
+                            fluence["Bin"].append(bin_id)
+                            fluence["LowerEnergyKeV"].append(
+                                0.0 if bin_id in (-1, 0) else edges[bin_id - 1]
+                            )
+                            fluence["UpperEnergyKeV"].append(
+                                -1.0 if bin_id in (-1, 81) else edges[bin_id]
+                            )
+                            fluence["Events"].append(count)
+                            value = ([2.0, 12.0, math.nan])[thread] * scale
+                            fluence["Mean"].append(value if bin_id in (-1, 1) else (0.0 if count else math.nan))
+                            fluence["M2"].append(
+                                ([8.0, 8.0, 0.0])[thread] * scale**2 if bin_id in (-1, 1) else 0.0
+                            )
 
     with uproot.recreate(path) as root_file:
         root_file.mktree("runinfo", info_types).extend(info)
@@ -77,6 +109,12 @@ def write_fixture(
             "ThreadId": "int32", "Region": "int32", "Quantity": "string",
             "Events": "int32", "Mean": "float64", "M2": "float64",
         }).extend(stats)
+        if include_fluence:
+            root_file.mktree("fluence_statistics", {
+                "ThreadId": "int32", "Region": "int32", "Particle": "string", "Bin": "int32",
+                "LowerEnergyKeV": "float64", "UpperEnergyKeV": "float64", "Events": "int32",
+                "Mean": "float64", "M2": "float64",
+            }).extend(fluence)
 
 
 class PhantomReportTests(unittest.TestCase):

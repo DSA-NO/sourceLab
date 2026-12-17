@@ -11,12 +11,13 @@
 #include "G4VHitsCollection.hh"
 
 #include <numeric>
+#include <stdexcept>
 
 namespace SourceLab
 {
 namespace
 {
-WaterScores GetRegionScores(const G4Event* event, G4int collectionId)
+const G4THitsMap<G4double>& GetHits(const G4Event* event, G4int collectionId)
 {
   auto* hce = event->GetHCofThisEvent();
   auto* hitsMap = collectionId >= 0 && hce && static_cast<std::size_t>(collectionId) < hce->GetCapacity()
@@ -24,12 +25,16 @@ WaterScores GetRegionScores(const G4Event* event, G4int collectionId)
   if (!hitsMap) {
     G4ExceptionDescription message;
     message << "Missing or invalid phantom scoring collection " << collectionId << ".";
-    G4Exception("SourceLabEventAction::GetRegionScores", "SourceLabScoring001", FatalException, message);
-    return {};
+    G4Exception("SourceLabEventAction::GetHits", "SourceLabScoring001", FatalException, message);
+    throw std::runtime_error("Missing or invalid phantom scoring collection.");
   }
+  return *hitsMap;
+}
 
+WaterScores GetRegionScores(const G4Event* event, G4int collectionId)
+{
   WaterScores scores{};
-  for (auto const& hit : *hitsMap->GetMap()) {
+  for (auto const& hit : *GetHits(event, collectionId).GetMap()) {
     if (hit.first < 0 || static_cast<std::size_t>(hit.first) >= scores.size() || !hit.second) {
       G4ExceptionDescription message;
       message << "Invalid phantom scoring copy number " << hit.first << ".";
@@ -85,6 +90,12 @@ void SourceLabEventAction::EndOfEventAction(const G4Event* anEvent)
   if (fPhantomTrackLengthCollectionID < 0) {
     fPhantomTrackLengthCollectionID = G4SDManager::GetSDMpointer()->GetCollectionID("Phantom/TrackL");
   }
+  if (fPhotonFluenceCollectionID < 0) {
+    fPhotonFluenceCollectionID = G4SDManager::GetSDMpointer()->GetCollectionID("Phantom/PhotonFluence");
+  }
+  if (fElectronFluenceCollectionID < 0) {
+    fElectronFluenceCollectionID = G4SDManager::GetSDMpointer()->GetCollectionID("Phantom/ElectronFluence");
+  }
 
   const auto doses = GetRegionScores(anEvent, fPhantomDoseCollectionID);
   const auto energyDeposits = GetRegionScores(anEvent, fPhantomEdepCollectionID);
@@ -104,6 +115,8 @@ void SourceLabEventAction::EndOfEventAction(const G4Event* anEvent)
   fEventTrackLength = std::accumulate(trackLengths.begin(), trackLengths.end(), 0.);
   fEventDose = fEventEnergyDeposit / totalMass;
   fRunAction->AddEventScoring(doses, energyDeposits, trackLengths);
+  fRunAction->AddEventFluence(GetHits(anEvent, fPhotonFluenceCollectionID),
+                              GetHits(anEvent, fElectronFluenceCollectionID));
 
   auto* analysisManager = G4AnalysisManager::Instance();
   analysisManager->FillH1(0, fEventDose);

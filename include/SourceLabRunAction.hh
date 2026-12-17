@@ -8,6 +8,7 @@
 
 #include "SourceLabDetectorConstruction.hh"
 #include "SourceLabScoreStatistics.hh"
+#include "SourceLabFluence.hh"
 
 #include <array>
 #include <memory>
@@ -134,6 +135,7 @@ class SourceLabRunAction : public G4UserRunAction
     /// @param trackLengths Track length per region (mm).
     void AddEventScoring(const WaterScores& doses, const WaterScores& energyDeposits,
                          const WaterScores& trackLengths);
+    void AddEventFluence(const G4THitsMap<G4double>& photons, const G4THitsMap<G4double>& electrons);
 
     /// @brief Get total dose for entire run.
     /// @return Accumulated dose in Gy.
@@ -213,6 +215,8 @@ class SourceLabRunAction : public G4UserRunAction
 
     /// Overall run statistics (Welford's algorithm).
     SourceLabScoreStatistics fScoreStatistics;
+    SourceLabFluenceStatistics fFluenceStatistics;
+    G4int fFluenceStatisticsNtupleId = -1;
 
     /// Per-region statistics (Welford's algorithm for each of 5 regions).
     std::array<SourceLabScoreStatistics, kWaterRegionCount> fRegionStatistics{};

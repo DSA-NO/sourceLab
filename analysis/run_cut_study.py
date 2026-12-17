@@ -33,6 +33,37 @@ MATERIALS = {
     },
 }
 OUTPUT_PATH_RE = re.compile(r"^Output path:\s*(.+?)\s*$", re.MULTILINE)
+SCORES = {
+    "dose": {
+        "quantity": "Dose", "label": "dose", "unit": "Gy",
+        "mean": "MeanDosePerEventGy", "stddev": "SampleStdDevGy",
+        "stderr": "StdErrGy", "relative": "RelativeStdErrPct", "total": "TotalDoseGy",
+    },
+    "edep": {
+        "quantity": "Edep", "label": "energy deposit", "unit": "MeV",
+        "mean": "MeanEdepPerEventMeV", "stddev": "SampleStdDevEdepMeV",
+        "stderr": "StdErrEdepMeV", "relative": "RelativeStdErrEdepPct",
+        "total": "TotalEdepMeV",
+    },
+    "track-length": {
+        "quantity": "TrackL", "label": "charged track length", "unit": "mm",
+        "mean": "MeanTrackLengthPerEventMm", "stddev": "SampleStdDevTrackLengthMm",
+        "stderr": "StdErrTrackLengthMm", "relative": "RelativeStdErrTrackLengthPct",
+        "total": "TotalTrackLengthMm",
+    },
+    "photon-fluence": {
+        "quantity": "gamma", "label": "photon fluence", "unit": "cm^-2",
+        "mean": "MeanPhotonFluencePerEventPerCm2", "stddev": "SampleStdDevPhotonFluencePerCm2",
+        "stderr": "StdErrPhotonFluencePerCm2", "relative": "RelativeStdErrPhotonFluencePct",
+        "total": "TotalPhotonFluencePerCm2", "binned": True,
+    },
+    "electron-fluence": {
+        "quantity": "e-", "label": "electron fluence", "unit": "cm^-2",
+        "mean": "MeanElectronFluencePerEventPerCm2", "stddev": "SampleStdDevElectronFluencePerCm2",
+        "stderr": "StdErrElectronFluencePerCm2", "relative": "RelativeStdErrElectronFluencePct",
+        "total": "TotalElectronFluencePerCm2", "binned": True,
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -232,10 +263,14 @@ def analyze_job(job, root_path, report_path):
     from summarize_phantom import (
         GRAY_IN_GEANT4_UNITS,
         format_report,
-        summarize,
+        summarize_fluence,
+        summarize_scores,
     )
 
-    metadata, worker_events, geometry, pooled = summarize(root_path)
+    metadata, worker_events, geometry, pooled = summarize_scores(
+        root_path, tuple(score["quantity"] for score in SCORES.values() if not score.get("binned"))
+    )
+    fluence = summarize_fluence(root_path, worker_events, geometry)
     if metadata["PhantomMaterial"] != MATERIALS[job.material]["geant4"]:
         raise ValueError(f"{job.tag} output has unexpected phantom material.")
     if metadata["EMModel"] != job.model:
@@ -249,19 +284,19 @@ def analyze_job(job, root_path, report_path):
         f"  Production range cut: {job.cut_mm:g} mm\n"
         f"  Repeat: {job.repeat}\n"
         f"  Random seeds: {job.seed1} {job.seed2}\n\n"
-        + format_report(root_path, metadata, worker_events, geometry, pooled)
+        + format_report(
+            root_path, metadata, worker_events, geometry, pooled["Dose"],
+            additional_scores=(
+                ("Energy deposit", "MeV", pooled["Edep"]),
+                ("Charged track length", "mm", pooled["TrackL"]),
+            ),
+        )
     )
-    with report_path.open("x", encoding="utf-8") as report_file:
-        report_file.write(report)
-
     rows = []
     for region in [-1, *sorted(geometry)]:
-        count, mean, stddev, stderr = pooled[region]
+        count = pooled["Dose"][region][0]
         inner, outer, mass = geometry.get(region, ("", "", ""))
-        mean_gy = mean / GRAY_IN_GEANT4_UNITS if mean is not None else None
-        stderr_gy = stderr / GRAY_IN_GEANT4_UNITS if stderr is not None else None
-        stddev_gy = stddev / GRAY_IN_GEANT4_UNITS if stddev is not None else None
-        rows.append({
+        row = {
             "Tag": job.tag,
             "Material": metadata["PhantomMaterial"],
             "EMModel": job.model,
@@ -274,19 +309,62 @@ def analyze_job(job, root_path, report_path):
             "OuterRadiusMm": outer,
             "MassG": mass,
             "Events": count,
-            "MeanDosePerEventGy": mean_gy,
-            "SampleStdDevGy": stddev_gy,
-            "StdErrGy": stderr_gy,
-            "RelativeStdErrPct": (
-                100 * stderr / abs(mean)
-                if mean not in (None, 0) and stderr is not None
-                else None
-            ),
-            "TotalDoseGy": mean_gy * count if mean_gy is not None else None,
             "RootFile": str(root_path.resolve()),
             "ReportFile": str(report_path.resolve()),
+        }
+        for score in SCORES.values():
+            if score.get("binned") and region == -1:
+                for field in ("mean", "stddev", "stderr", "relative", "total"):
+                    row[score[field]] = None
+                continue
+            if score.get("binned"):
+                _, stats = fluence[(score["quantity"], region, -1)]
+                scale = 100
+            else:
+                stats = pooled[score["quantity"]][region]
+                scale = 1 / GRAY_IN_GEANT4_UNITS if score["quantity"] == "Dose" else 1
+            score_count, mean, stddev, stderr = stats
+            if score_count != count:
+                raise ValueError(f"{job.tag} score event counts differ for region {region}.")
+            row[score["mean"]] = mean * scale if mean is not None else None
+            row[score["stddev"]] = stddev * scale if stddev is not None else None
+            row[score["stderr"]] = stderr * scale if stderr is not None else None
+            row[score["relative"]] = (
+                100 * stderr / abs(mean)
+                if mean not in (None, 0) and stderr is not None else None
+            )
+            row[score["total"]] = mean * scale * count if mean is not None else None
+        rows.append(row)
+    spectrum_rows = []
+    for (particle, region, bin_id), (bounds, stats) in sorted(fluence.items()):
+        count, mean, stddev, stderr = stats
+        spectrum_rows.append({
+            "Tag": job.tag, "Material": metadata["PhantomMaterial"], "EMModel": job.model,
+            "ProductionCutMm": job.cut_mm, "Repeat": job.repeat, "Seed1": job.seed1,
+            "Seed2": job.seed2, "Region": region, "Particle": particle, "Bin": bin_id,
+            "LowerEnergyKeV": bounds[0], "UpperEnergyKeV": None if bounds[1] < 0 else bounds[1],
+            "Events": count, "MeanFluencePerEventPerCm2": mean * 100 if mean is not None else None,
+            "SampleStdDevPerCm2": stddev * 100 if stddev is not None else None,
+            "StdErrPerCm2": stderr * 100 if stderr is not None else None,
+            "RelativeStdErrPct": (
+                100 * stderr / abs(mean) if mean not in (None, 0) and stderr is not None else None
+            ),
+            "TotalFluencePerCm2": mean * 100 * count if mean is not None else None,
         })
-    return rows
+    report += "\nIntegrated fluence by region (cm^-2 per event; one statistical standard error)\n"
+    for row in rows:
+        if row["Region"] == "whole":
+            continue
+        report += (
+            f"  Region {row['Region']}: photon "
+            f"{format_optional(row['MeanPhotonFluencePerEventPerCm2'], '.6e')} +/- "
+            f"{format_optional(row['StdErrPhotonFluencePerCm2'], '.6e')}; electron "
+            f"{format_optional(row['MeanElectronFluencePerEventPerCm2'], '.6e')} +/- "
+            f"{format_optional(row['StdErrElectronFluencePerCm2'], '.6e')}\n"
+        )
+    with report_path.open("x", encoding="utf-8") as report_file:
+        report_file.write(report)
+    return rows, spectrum_rows
 
 
 CSV_FIELDS = (
@@ -309,12 +387,39 @@ CSV_FIELDS = (
     "TotalDoseGy",
     "RootFile",
     "ReportFile",
+    "MeanEdepPerEventMeV",
+    "SampleStdDevEdepMeV",
+    "StdErrEdepMeV",
+    "RelativeStdErrEdepPct",
+    "TotalEdepMeV",
+    "MeanTrackLengthPerEventMm",
+    "SampleStdDevTrackLengthMm",
+    "StdErrTrackLengthMm",
+    "RelativeStdErrTrackLengthPct",
+    "TotalTrackLengthMm",
+    "MeanPhotonFluencePerEventPerCm2",
+    "SampleStdDevPhotonFluencePerCm2",
+    "StdErrPhotonFluencePerCm2",
+    "RelativeStdErrPhotonFluencePct",
+    "TotalPhotonFluencePerCm2",
+    "MeanElectronFluencePerEventPerCm2",
+    "SampleStdDevElectronFluencePerCm2",
+    "StdErrElectronFluencePerCm2",
+    "RelativeStdErrElectronFluencePct",
+    "TotalElectronFluencePerCm2",
+)
+
+FLUENCE_CSV_FIELDS = (
+    "Tag", "Material", "EMModel", "ProductionCutMm", "Repeat", "Seed1", "Seed2",
+    "Region", "Particle", "Bin", "LowerEnergyKeV", "UpperEnergyKeV", "Events",
+    "MeanFluencePerEventPerCm2", "SampleStdDevPerCm2", "StdErrPerCm2",
+    "RelativeStdErrPct", "TotalFluencePerCm2",
 )
 
 
-def write_summary_csv(path, rows):
+def write_summary_csv(path, rows, fields=CSV_FIELDS):
     with path.open("x", newline="", encoding="utf-8") as csv_file:
-        writer = csv.DictWriter(csv_file, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(csv_file, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -323,7 +428,7 @@ def format_optional(value, format_spec):
     return "n/a" if value is None else format(value, format_spec)
 
 
-def write_summary_markdown(path, jobs, rows, output_dir, plots=()):
+def write_summary_markdown(path, jobs, rows, output_dir, plots=(), spectrum_plots=()):
     whole_phantom_rows = [row for row in rows if row["Region"] == "whole"]
     lines = [
         "# Cs-137 production-cut study",
@@ -332,55 +437,116 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=()):
         f"- Completed runs: {len(whole_phantom_rows)}",
         f"- Events per run: {jobs[0].events if jobs else 0}",
         "- Individual region-level statistics: `summary.csv`",
+        "- Energy-binned fluence statistics: `fluence.csv`",
         "- Per-run reports: `reports/`",
         "",
-        "| Material | EM model | Cut (mm) | Repeat | Mean whole-phantom dose/event (Gy) | Std. error (Gy) | Relative error (%) | Report |",
-        "|---|---|---:|---:|---:|---:|---:|---|",
     ]
-    for row in whole_phantom_rows:
-        mean = row["MeanDosePerEventGy"]
-        stderr = row["StdErrGy"]
-        relative = row["RelativeStdErrPct"]
-        report_path = Path(row["ReportFile"]).relative_to(output_dir)
-        lines.append(
-            f"| {row['Material']} | {row['EMModel']} | {row['ProductionCutMm']:g} "
-            f"| {row['Repeat']} "
-            f"| {format_optional(mean, '.6e')} | {format_optional(stderr, '.6e')} "
-            f"| {format_optional(relative, '.3f')} "
-            f"| [{row['Tag']}]({report_path.as_posix()}) |"
-        )
-    if plots:
+    for score in SCORES.values():
+        if score.get("binned"):
+            continue
+        label, unit = score["label"], score["unit"]
         lines.extend([
+            f"## Whole-phantom {label}",
             "",
-            "## Dose by scoring region",
-            "",
-            "Points show mean dose per event; error bars show +/- one statistical "
-            "standard error when available. Each region has its own vertical scale. "
-            "Repeats are plotted separately and can overlap.",
+            f"| Material | EM model | Cut (mm) | Repeat | Mean whole-phantom {label}/event ({unit}) | Std. error ({unit}) | Relative error (%) | Report |",
+            "|---|---|---:|---:|---:|---:|---:|---|",
         ])
-        for material, plot_path in plots:
+        for row in whole_phantom_rows:
+            mean = row.get(score["mean"])
+            stderr = row.get(score["stderr"])
+            relative = row.get(score["relative"])
+            report_path = Path(row["ReportFile"]).relative_to(output_dir)
+            lines.append(
+                f"| {row['Material']} | {row['EMModel']} | {row['ProductionCutMm']:g} "
+                f"| {row['Repeat']} "
+                f"| {format_optional(mean, '.6e')} | {format_optional(stderr, '.6e')} "
+                f"| {format_optional(relative, '.3f')} "
+                f"| [{row['Tag']}]({report_path.as_posix()}) |"
+            )
+        lines.append("")
+    if plots:
+        for key, score in SCORES.items():
+            score_plots = [(material, path) for quantity, material, path in plots if quantity == key]
+            if not score_plots:
+                continue
+            label = score["label"]
+            lines.extend([
+                f"## {label.capitalize()} by scoring region",
+                "",
+                f"Points show mean {label} per event; error bars show +/- one statistical "
+                "standard error when available. Each region has its own vertical scale. "
+                "Repeats are plotted separately and can overlap.",
+            ])
+            for material, plot_path in score_plots:
+                relative_path = plot_path.relative_to(output_dir).as_posix()
+                alt = "doses" if key == "dose" else label
+                lines.extend(["", f"### {material}", "", f"![{material} region {alt}]({relative_path})"])
+            lines.append("")
+    if spectrum_plots:
+        lines.extend([
+            "## Energy-binned fluence spectra",
+            "",
+            "Bin heights show mean fluence per event divided by bin width in keV. "
+            "Each panel has its own vertical scale; cuts and independent repeats are "
+            "shown separately (repeat line styles cycle after six). "
+            "Zero bins are omitted on the logarithmic axes, and "
+            "underflow and overflow are excluded. Statistical uncertainties are in `fluence.csv`.",
+        ])
+        for material, model, particle, plot_path in spectrum_plots:
             relative_path = plot_path.relative_to(output_dir).as_posix()
-            lines.extend(["", f"### {material}", "", f"![{material} region doses]({relative_path})"])
+            lines.extend([
+                "", f"### {material} - {model} - {particle}", "",
+                f"![{material} {model} {particle} fluence spectrum]({relative_path})",
+            ])
+        lines.append("")
+    lines.extend([
+        "Energy deposit is in MeV; track length is for charged particles only, in mm.",
+        "Track length is not particle-specific fluence. Errors are statistical only.",
+        "Fluence scores are volume-averaged per event; energy bins use pre-step kinetic energy.",
+    ])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def write_region_plots(csv_path, rows, output_dir):
     plots = []
+    for key, score in SCORES.items():
+        for material, config in MATERIALS.items():
+            if not any(row["Material"] == config["geant4"] and row["Region"] != "whole"
+                       and row.get(score["mean"]) is not None for row in rows):
+                continue
+            plot_path = output_dir / f"{key}-regions-{material}.svg"
+            result = subprocess.run(
+                ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_cut_study.R"),
+                 str(csv_path), config["geant4"], str(plot_path), key],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+            )
+            if result.returncode:
+                raise RuntimeError(f"Failed to plot {material} region {score['label']}:\n{result.stdout}")
+            if not plot_path.is_file():
+                raise RuntimeError(f"Plotting {material} {score['label']} did not produce {plot_path}")
+            plots.append((key, material, plot_path))
+    return plots
+
+
+def write_spectrum_plots(csv_path, rows, output_dir):
+    plots = []
     for material, config in MATERIALS.items():
-        if not any(row["Material"] == config["geant4"] and row["Region"] != "whole"
-                   and row["MeanDosePerEventGy"] is not None for row in rows):
-            continue
-        plot_path = output_dir / f"dose-regions-{material}.svg"
-        result = subprocess.run(
-            ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_cut_study.R"),
-             str(csv_path), config["geant4"], str(plot_path)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
-        )
-        if result.returncode:
-            raise RuntimeError(f"Failed to plot {material} region doses:\n{result.stdout}")
-        if not plot_path.is_file():
-            raise RuntimeError(f"Plotting {material} did not produce {plot_path}")
-        plots.append((material, plot_path))
+        for model in DEFAULT_MODELS:
+            for key, particle in (("photon", "gamma"), ("electron", "e-")):
+                if not any(row["Material"] == config["geant4"] and row["EMModel"] == model
+                           and row["Particle"] == particle for row in rows):
+                    continue
+                plot_path = output_dir / f"fluence-spectrum-{material}-{model}-{key}.svg"
+                result = subprocess.run(
+                    ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_fluence_spectrum.R"),
+                     str(csv_path), config["geant4"], model, particle, str(plot_path)],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+                )
+                if result.returncode:
+                    raise RuntimeError(f"Failed to plot {material} {model} {key} spectrum:\n{result.stdout}")
+                if not plot_path.is_file():
+                    raise RuntimeError(f"Plotting {material} {model} {key} spectrum did not produce {plot_path}")
+                plots.append((material, model, key, plot_path))
     return plots
 
 
@@ -504,6 +670,7 @@ def main(argv=None):
     write_manifest(manifest_path, manifest)
 
     all_rows = []
+    all_fluence_rows = []
     failure_message = None
     for index, (job, run_record) in enumerate(zip(jobs, manifest["runs"]), start=1):
         report_path = reports_dir / f"{job.tag}-report.txt"
@@ -524,7 +691,9 @@ def main(argv=None):
                 events_override=args.events,
             )
             run_record["root"] = str(root_path.resolve())
-            all_rows.extend(analyze_job(job, root_path, report_path))
+            rows, fluence_rows = analyze_job(job, root_path, report_path)
+            all_rows.extend(rows)
+            all_fluence_rows.extend(fluence_rows)
         except (KeyError, OSError, RuntimeError, ValueError) as error:
             run_record.update({
                 "status": "failed",
@@ -543,10 +712,13 @@ def main(argv=None):
         print(f"[{index}/{len(jobs)}] Completed {job.tag}")
 
     csv_path = output_dir / "summary.csv"
+    fluence_csv_path = output_dir / "fluence.csv"
     markdown_path = output_dir / "summary.md"
     write_summary_csv(csv_path, all_rows)
+    write_summary_csv(fluence_csv_path, all_fluence_rows, FLUENCE_CSV_FIELDS)
     try:
         plots = write_region_plots(csv_path, all_rows, output_dir)
+        spectrum_plots = write_spectrum_plots(fluence_csv_path, all_fluence_rows, output_dir)
     except (OSError, RuntimeError) as error:
         write_summary_markdown(markdown_path, jobs, all_rows, output_dir)
         manifest["status"] = "failed"
@@ -555,14 +727,16 @@ def main(argv=None):
             f"{failure_message}; {plot_failure}" if failure_message else plot_failure
         )
         manifest["summary_csv"] = str(csv_path.resolve())
+        manifest["fluence_csv"] = str(fluence_csv_path.resolve())
         manifest["summary_markdown"] = str(markdown_path.resolve())
         write_manifest(manifest_path, manifest)
         raise RuntimeError(manifest["failure"]) from error
-    write_summary_markdown(markdown_path, jobs, all_rows, output_dir, plots)
+    write_summary_markdown(markdown_path, jobs, all_rows, output_dir, plots, spectrum_plots)
     manifest["status"] = "failed" if failure_message else "completed"
     if failure_message:
         manifest["failure"] = failure_message
     manifest["summary_csv"] = str(csv_path.resolve())
+    manifest["fluence_csv"] = str(fluence_csv_path.resolve())
     manifest["summary_markdown"] = str(markdown_path.resolve())
     write_manifest(manifest_path, manifest)
     print(f"Study summary: {markdown_path}")

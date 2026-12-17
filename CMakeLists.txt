@@ -17,13 +17,18 @@ target_compile_definitions(sourceLab PRIVATE SOURCELAB_SOURCE_DIR="${PROJECT_SOU
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(score_statistics_test tests/score_statistics.cc src/SourceLabScoreStatistics.cc)
+  add_executable(score_statistics_test tests/score_statistics.cc src/SourceLabScoreStatistics.cc src/SourceLabFluence.cc)
   target_include_directories(score_statistics_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_link_libraries(score_statistics_test PRIVATE ${Geant4_LIBRARIES})
   add_test(NAME score_statistics COMMAND score_statistics_test)
+  add_executable(fluence_scorer_test tests/fluence_scorer.cc src/SourceLabFluence.cc)
+  target_include_directories(fluence_scorer_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
+  target_link_libraries(fluence_scorer_test PRIVATE ${Geant4_LIBRARIES})
+  add_test(NAME fluence_scorer COMMAND fluence_scorer_test)
   add_executable(water_geometry_test
     tests/water_geometry.cc
     src/SourceLabDetectorConstruction.cc
+    src/SourceLabFluence.cc
     src/SourceLabDetectorMessenger.cc)
   target_include_directories(water_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_link_libraries(water_geometry_test PRIVATE ${Geant4_LIBRARIES})

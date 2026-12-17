@@ -136,6 +136,7 @@ SourceLabRunAction::SourceLabRunAction(SourceLabDetectorConstruction* detectorCo
   accumulableManager->Register(fRunEnergyDeposit);
   accumulableManager->Register(fRunTrackLength);
   accumulableManager->Register(&fScoreStatistics);
+  accumulableManager->Register(&fFluenceStatistics);
   for (std::size_t i = 0; i < kWaterRegionCount; ++i) {
     accumulableManager->Register(fRegionDoses[i]);
     accumulableManager->Register(fRegionEnergyDeposits[i]);
@@ -199,6 +200,7 @@ SourceLabRunAction::SourceLabRunAction(SourceLabDetectorConstruction* detectorCo
   analysisManager->CreateNtupleDColumn("TrackL");
   analysisManager->FinishNtuple(fWaterRegionRunNtupleId);
   fStatisticsNtupleId = SourceLabScoreStatistics::CreateNtuple();
+  fFluenceStatisticsNtupleId = SourceLabFluenceStatistics::CreateNtuple();
 }
 
 void SourceLabRunAction::ConfigureCommands()
@@ -414,6 +416,7 @@ void SourceLabRunAction::EndOfRunAction(const G4Run* run)
     for (std::size_t i = 0; i < kWaterRegionCount; ++i) {
       fRegionStatistics[i].WriteRows(fStatisticsNtupleId, static_cast<G4int>(i));
     }
+    fFluenceStatistics.WriteRows(fFluenceStatisticsNtupleId);
   }
   analysisManager->Write();
   analysisManager->CloseFile(false);
@@ -446,6 +449,12 @@ void SourceLabRunAction::EndOfRunAction(const G4Run* run)
       fRegionStatistics[i].Print("phantom region " + std::to_string(i));
     }
   }
+}
+
+void SourceLabRunAction::AddEventFluence(const G4THitsMap<G4double>& photons,
+                                         const G4THitsMap<G4double>& electrons)
+{
+  fFluenceStatistics.Add(photons, electrons);
 }
 
 void SourceLabRunAction::AddEventScoring(const WaterScores& doses, const WaterScores& energyDeposits,

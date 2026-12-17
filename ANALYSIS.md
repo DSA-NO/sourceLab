@@ -65,14 +65,45 @@ event count:
 Each study gets a new directory under `output/` (or use `--output-dir`).
 It contains per-run ROOT files, text reports with pooled dose statistics, and
 logs for each run. `summary.csv` contains whole-phantom and per-annulus dose,
-standard deviation, and standard error for every configuration; `summary.md`
-provides a whole-phantom comparison table and embedded SVG plots of mean dose
-per event versus production cut for every scoring annulus. Each material has
-its own figure, each annulus has its own vertical scale, and symbols distinguish
-EM models. Error bars show one statistical standard error when available; the
-uncertainties do not include systematic effects. `study.json` records the run
-matrix and output paths. Runs stop on the first failure, leaving completed
-results, partial summaries, and a manifest with the failing job.
+energy deposit, and charged-particle track length for every configuration:
+mean per event, sample standard deviation, standard error, relative standard
+error, and total for each quantity. The units are Gy, MeV, and mm, respectively.
+The existing dose columns retain their names; the new columns use `Edep` and
+`TrackLength` in their names. Per-run reports provide the same statistics.
+For each annulus, `summary.csv` and the per-run reports also provide integrated
+photon and electron fluence in cm^-2. `fluence.csv` contains the corresponding
+energy-binned and integrated statistics, with one row per run, particle,
+annulus, and bin; values are bin-integrated fluence, not per-unit-energy spectra.
+For a steady source, multiply `MeanFluencePerEventPerCm2` by the number of
+source decays during the exposure to estimate the exposure fluence, assuming
+each event represents one source decay. Divide a finite bin's fluence by its
+width in keV to obtain fluence per keV. The simulated-event total is not an
+exposure-scaled value.
+
+`summary.md` provides whole-phantom comparison tables and embedded SVG plots
+of each quantity's mean per event versus production cut for every scoring
+annulus. Each material and quantity has its own figure, each annulus has its
+own vertical scale, and symbols distinguish EM models. Error bars show one
+statistical standard error when available; uncertainties do not include
+systematic effects. Track length combines charged-particle species and is not
+electron or photon fluence.
+
+The report also contains photon and electron energy spectra for each material
+and EM model, with one panel per annulus. Each finite bin is plotted as mean
+fluence per event divided by its width in keV (cm^-2 keV^-1 per event).
+Cuts use different colors; independent repeats are drawn separately with
+line styles cycling after six repeats, not pooled. Both axes are logarithmic,
+each annulus has its own vertical scale, and zero bins are omitted. Underflow
+and overflow are excluded from the plots but remain in `fluence.csv`, together with statistical
+uncertainties, which are not drawn on the spectra. Bin energies are pre-step
+kinetic energies; check step-size and production-cut convergence when
+interpreting the spectra.
+
+`study.json` records the run matrix and output
+paths. Runs stop on the first failure, leaving completed results, partial
+summaries, and a manifest with the failing job. Previously generated summaries
+are not modified automatically; older ROOT files without fluence scores cannot
+be used to reconstruct photon and electron fluence.
 
 Use `--dry-run` to inspect the job matrix without starting simulations. The
 `--models`, `--materials`, and `--cuts` options can select a subset; `--events`
@@ -260,6 +291,31 @@ Statistical summary for the whole phantom and each region, with one row per quan
 | `M2` | double | Sum of squared deviations from the mean |
 | `StdDev` | double | Sample standard deviation |
 | `StdErr` | double | Standard error of the mean |
+
+### fluence_statistics (Worker Fluence Statistics)
+
+Each worker writes per-event moments for each annulus and for photons (`gamma`)
+and electrons (`e-`). The quantity is volume-averaged track length, including
+particles produced within the annulus and track weights. Its `Mean` is in
+Geant4 internal mm^-2 and `M2` is in mm^-4. Multiply the mean and standard
+error by 100 for cm^-2 (and M2 by 10,000 for cm^-4).
+
+| Field | Description |
+|-------|-------------|
+| `ThreadId`, `Region`, `Particle` | Worker, annulus 0-4, and particle |
+| `Bin` | -1 = integrated total; 0 = underflow; 1-80 = energy bins; 81 = overflow |
+| `LowerEnergyKeV`, `UpperEnergyKeV` | Energy bounds; upper -1 indicates no upper bound |
+| `Events` | Event count, including zero scores |
+| `Mean`, `M2` | Mean and sum of squared deviations of per-event fluence |
+
+Bins 1-80 are logarithmic from 0.1 keV to 2000 keV, lower-inclusive and
+upper-exclusive; energies below and at/above the range go into underflow and
+overflow, respectively. All steps are assigned using their pre-step kinetic
+energy. Electron energy can change within a step, so check spectral sensitivity
+to step size as well as production cuts. The integrated row is accumulated per
+event, so its standard error accounts for correlations between bins; do not
+derive it by adding bin standard errors in quadrature. ROOT files do not store
+per-event fluence spectra.
 
 ## Unit Conversions
 

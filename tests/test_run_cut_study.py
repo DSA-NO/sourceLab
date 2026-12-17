@@ -1,3 +1,7 @@
+import csv
+import json
+import math
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -7,17 +11,23 @@ from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
+sys.path.insert(0, str(PROJECT / "analysis"))
+
+from test_summarize_phantom import write_fixture
 
 from analysis.run_cut_study import (
     DEFAULT_CUTS_MM,
     DEFAULT_MODELS,
+    FLUENCE_CSV_FIELDS,
     MATERIALS,
     StudyJob,
+    analyze_job,
     format_optional,
     make_plan,
     render_macro,
     run_job,
     write_region_plots,
+    write_spectrum_plots,
     write_summary_csv,
     write_summary_markdown,
 )
@@ -153,6 +163,57 @@ class CutStudyTests(unittest.TestCase):
             self.assertIn("| n/a | n/a | n/a |", summary)
             self.assertEqual(format_optional(None, ".3f"), "n/a")
 
+    def test_analysis_pools_all_quantities_and_rejects_missing_scores(self):
+        job = make_plan(["option4"], [0.01], ["water"], events_override=5)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            root = output / "fixture.root"
+            report = output / "report.txt"
+            write_fixture(root, phantom_material=["G4_WATER"] * 3,
+                          quantities=("Dose", "Edep", "TrackL"), include_fluence=True)
+            rows, spectra = analyze_job(job, root, report)
+            self.assertEqual(len(rows), 6)
+            whole = next(row for row in rows if row["Region"] == "whole")
+            self.assertAlmostEqual(whole["MeanDosePerEventGy"], 6.0)
+            self.assertAlmostEqual(whole["MeanEdepPerEventMeV"], 6.0)
+            self.assertAlmostEqual(whole["MeanTrackLengthPerEventMm"], 12.0)
+            self.assertAlmostEqual(whole["StdErrEdepMeV"], math.sqrt(6.8))
+            self.assertAlmostEqual(whole["StdErrTrackLengthMm"], 2 * math.sqrt(6.8))
+            self.assertAlmostEqual(whole["TotalEdepMeV"], 30.0)
+            self.assertAlmostEqual(whole["TotalTrackLengthMm"], 60.0)
+            region = next(row for row in rows if row["Region"] == 0)
+            self.assertAlmostEqual(region["MeanPhotonFluencePerEventPerCm2"], 6.0)
+            self.assertAlmostEqual(region["MeanElectronFluencePerEventPerCm2"], 12.0)
+            self.assertAlmostEqual(region["StdErrPhotonFluencePerCm2"], math.sqrt(6.8))
+            self.assertIsNone(whole["MeanPhotonFluencePerEventPerCm2"])
+            self.assertEqual(len(spectra), 5 * 2 * 83)
+            spectrum = next(row for row in spectra
+                            if row["Region"] == 0 and row["Particle"] == "gamma" and row["Bin"] == 1)
+            self.assertAlmostEqual(spectrum["MeanFluencePerEventPerCm2"], 6.0)
+            self.assertAlmostEqual(spectrum["StdErrPerCm2"], math.sqrt(6.8))
+            photon_bins = [value for value in spectra if value["Region"] == 0
+                           and value["Particle"] == "gamma" and value["Bin"] >= 0]
+            self.assertAlmostEqual(
+                sum(value["MeanFluencePerEventPerCm2"] for value in photon_bins),
+                region["MeanPhotonFluencePerEventPerCm2"],
+            )
+            text = report.read_text(encoding="utf-8")
+            self.assertIn("Mean energy deposit per event: 6.000000e+00 MeV", text)
+            self.assertIn("Mean charged track length per event: 1.200000e+01 mm", text)
+            self.assertIn("photon 6.000000e+00", text)
+            broken = output / "missing.root"
+            write_fixture(broken, phantom_material=["G4_WATER"] * 3,
+                          quantities=("Dose", "Edep", "TrackL"),
+                          missing_score=("TrackL", 1, 4))
+            with self.assertRaisesRegex(ValueError, "missing worker or region TrackL"):
+                analyze_job(job, broken, output / "missing-report.txt")
+            broken_fluence = output / "missing-fluence.root"
+            write_fixture(broken_fluence, phantom_material=["G4_WATER"] * 3,
+                          quantities=("Dose", "Edep", "TrackL"), include_fluence=True,
+                          missing_fluence=("gamma", 1, 3, 7))
+            with self.assertRaisesRegex(ValueError, "missing worker, region, particle, or bin"):
+                analyze_job(job, broken_fluence, output / "missing-fluence-report.txt")
+
     def test_plots_show_models_cuts_and_regions_with_missing_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             output_dir = Path(directory)
@@ -172,19 +233,26 @@ class CutStudyTests(unittest.TestCase):
                             "OuterRadiusMm": region + 1.07,
                             "MeanDosePerEventGy": mean,
                             "StdErrGy": stderr,
+                            "MeanEdepPerEventMeV": mean * 10,
+                            "StdErrEdepMeV": stderr * 10 if stderr is not None else None,
+                            "MeanTrackLengthPerEventMm": mean * 100,
+                            "StdErrTrackLengthMm": stderr * 100 if stderr is not None else None,
                         })
             csv_path = output_dir / "summary.csv"
             write_summary_csv(csv_path, rows)
 
             plots = write_region_plots(csv_path, rows, output_dir)
-            self.assertEqual([material for material, _ in plots], ["water", "tissue"])
-            for _, plot_path in plots:
+            self.assertEqual(len(plots), 6)
+            for _, _, plot_path in plots:
                 self.assertIn("<svg", plot_path.read_text(encoding="utf-8"))
             summary_path = output_dir / "summary.md"
             write_summary_markdown(summary_path, [], [], output_dir, plots)
             summary = summary_path.read_text(encoding="utf-8")
             self.assertIn("![water region doses](dose-regions-water.svg)", summary)
             self.assertIn("![tissue region doses](dose-regions-tissue.svg)", summary)
+            self.assertIn("![water region energy deposit](edep-regions-water.svg)", summary)
+            self.assertIn("![tissue region charged track length](track-length-regions-tissue.svg)", summary)
+            self.assertIn("Track length is not particle-specific fluence", summary)
             self.assertIn("Each region has its own vertical scale", summary)
 
     def test_plot_failure_is_reported(self):
@@ -199,6 +267,83 @@ class CutStudyTests(unittest.TestCase):
                 run.return_value.stdout = "graphics device error"
                 with self.assertRaisesRegex(RuntimeError, "graphics device error"):
                     write_region_plots(Path(directory) / "summary.csv", [row], Path(directory))
+
+    def test_spectrum_plots_include_finite_bins_and_separate_runs(self):
+        job = make_plan(["option4"], [0.01], ["water"], events_override=5)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            root = output / "fixture.root"
+            write_fixture(root, phantom_material=["G4_WATER"] * 3,
+                          quantities=("Dose", "Edep", "TrackL"), include_fluence=True)
+            _, spectra = analyze_job(job, root, output / "report.txt")
+            for row in spectra:
+                if row["Region"] == 4:
+                    row["MeanFluencePerEventPerCm2"] = 0.0
+            second = [dict(row, ProductionCutMm=0.1, Repeat=2) for row in spectra]
+            spectra.extend(second)
+            csv_path = output / "fluence.csv"
+            write_summary_csv(csv_path, spectra, FLUENCE_CSV_FIELDS)
+
+            plots = write_spectrum_plots(csv_path, spectra, output)
+            self.assertEqual([(material, model, particle) for material, model, particle, _ in plots],
+                             [("water", "option4", "photon"), ("water", "option4", "electron")])
+            for _, _, _, plot_path in plots:
+                self.assertIn("<svg", plot_path.read_text(encoding="utf-8"))
+            summary_path = output / "summary.md"
+            write_summary_markdown(summary_path, [], [], output, spectrum_plots=plots)
+            summary = summary_path.read_text(encoding="utf-8")
+            self.assertIn("fluence-spectrum-water-option4-photon.svg", summary)
+            self.assertIn("fluence-spectrum-water-option4-electron.svg", summary)
+            self.assertIn("underflow and overflow are excluded", summary)
+            self.assertIn("independent repeats", summary)
+
+    def test_spectrum_plot_rejects_invalid_finite_bin(self):
+        job = make_plan(["option4"], [0.01], ["water"], events_override=5)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            root = output / "fixture.root"
+            write_fixture(root, phantom_material=["G4_WATER"] * 3,
+                          quantities=("Dose", "Edep", "TrackL"), include_fluence=True)
+            _, spectra = analyze_job(job, root, output / "report.txt")
+            row = next(row for row in spectra if row["Particle"] == "gamma" and row["Bin"] == 1)
+            row["MeanFluencePerEventPerCm2"] = -1
+            csv_path = output / "fluence.csv"
+            write_summary_csv(csv_path, spectra, FLUENCE_CSV_FIELDS)
+            with self.assertRaisesRegex(RuntimeError, "Invalid finite-bin fluence spectrum"):
+                write_spectrum_plots(csv_path, spectra, output)
+
+    def test_spectrum_plot_uses_bin_width_and_excludes_unbounded_bins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            csv_path = output / "fluence.csv"
+            captured = output / "segments.csv"
+            rows = []
+            for bin_id, low, high, mean in (
+                (-1, 0, None, 1000), (0, 0, 1, 1000),
+                (1, 1, 2, 2), (2, 2, 4, 8), (3, 4, 8, 0),
+                (81, 8, None, 1000),
+            ):
+                rows.append({
+                    "Material": "G4_WATER", "EMModel": "option4", "ProductionCutMm": 0.01,
+                    "Repeat": 1, "Region": 0, "Particle": "gamma", "Bin": bin_id,
+                    "LowerEnergyKeV": low, "UpperEnergyKeV": high,
+                    "MeanFluencePerEventPerCm2": mean,
+                })
+            write_summary_csv(csv_path, rows, FLUENCE_CSV_FIELDS)
+            args = [str(csv_path), "G4_WATER", "option4", "gamma", str(output / "spectrum.svg")]
+            script = PROJECT / "analysis" / "plot_fluence_spectrum.R"
+            expression = (
+                f"commandArgs <- function(...) c({', '.join(json.dumps(arg) for arg in args)}); "
+                "segments <- function(x0, y0, x1, y1, ...) { "
+                f"write.table(data.frame(x0, y0, x1, y1), {json.dumps(str(captured))}, "
+                'sep=",", row.names=FALSE, col.names=FALSE, append=TRUE); '
+                "graphics::segments(x0, y0, x1, y1, ...) }; "
+                f"source({json.dumps(str(script))})"
+            )
+            subprocess.run(["Rscript", "-e", expression], check=True, capture_output=True, text=True)
+            with captured.open(newline="", encoding="utf-8") as file:
+                segments = [[float(value) for value in row] for row in csv.reader(file)]
+            self.assertEqual(segments, [[1.0, 2.0, 2.0, 2.0], [2.0, 4.0, 4.0, 4.0]])
 
 
 if __name__ == "__main__":

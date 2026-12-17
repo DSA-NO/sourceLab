@@ -1,13 +1,32 @@
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) != 3) {
-  stop("Usage: Rscript plot_cut_study.R summary.csv material output.svg")
+if (!length(args) %in% c(3, 4)) {
+  stop("Usage: Rscript plot_cut_study.R summary.csv material output.svg [quantity]")
 }
 
+quantity <- if (length(args) == 4) args[4] else "dose"
+score <- switch(quantity,
+  dose = list(mean = "MeanDosePerEventGy", stderr = "StdErrGy",
+              label = "dose", unit = "Gy"),
+  edep = list(mean = "MeanEdepPerEventMeV", stderr = "StdErrEdepMeV",
+              label = "energy deposit", unit = "MeV"),
+  `track-length` = list(mean = "MeanTrackLengthPerEventMm", stderr = "StdErrTrackLengthMm",
+                        label = "charged track length", unit = "mm"),
+  `photon-fluence` = list(mean = "MeanPhotonFluencePerEventPerCm2",
+                          stderr = "StdErrPhotonFluencePerCm2",
+                          label = "photon fluence", unit = "cm^-2"),
+  `electron-fluence` = list(mean = "MeanElectronFluencePerEventPerCm2",
+                            stderr = "StdErrElectronFluencePerCm2",
+                            label = "electron fluence", unit = "cm^-2"),
+  stop("Unknown score quantity: ", quantity)
+)
 scores <- read.csv(args[1], stringsAsFactors = FALSE)
+if (!all(c(score$mean, score$stderr) %in% names(scores))) {
+  stop("Missing ", score$label, " statistics in ", args[1])
+}
 scores <- scores[scores$Material == args[2] & scores$Region != "whole", ]
-scores <- scores[!is.na(scores$MeanDosePerEventGy), ]
+scores <- scores[!is.na(scores[[score$mean]]), ]
 if (nrow(scores) == 0) {
-  stop("No region dose statistics available for ", args[2])
+  stop("No region ", score$label, " statistics available for ", args[2])
 }
 
 models <- c("option4", "livermore", "penelope")
@@ -27,14 +46,14 @@ svg(args[3], width = 12, height = 10, onefile = TRUE)
 par(mfrow = c(3, 2), mar = c(4, 5.5, 3, 1), oma = c(2, 0, 3, 0))
 for (region in regions) {
   data <- scores[scores$Region == as.character(region), ]
-  errors <- ifelse(is.na(data$StdErrGy), 0, data$StdErrGy)
-  lower <- min(0, data$MeanDosePerEventGy - errors)
-  upper <- max(data$MeanDosePerEventGy + errors)
+  errors <- ifelse(is.na(data[[score$stderr]]), 0, data[[score$stderr]])
+  lower <- min(0, data[[score$mean]] - errors)
+  upper <- max(data[[score$mean]] + errors)
   y_min <- lower * 1.1
   y_max <- if (upper > 0) upper * 1.1 else 1
   plot(NA, xlim = x_limits, ylim = c(y_min, y_max), axes = FALSE,
        xlab = "Production range cut (mm; log scale)",
-       ylab = "Mean dose per event (Gy)",
+       ylab = sprintf("Mean %s per event (%s)", score$label, score$unit),
        main = sprintf("Region %d (%.3f-%.3f mm)", region,
                       data$InnerRadiusMm[1], data$OuterRadiusMm[1]))
   axis(1, at = log_cuts, labels = format(cuts, scientific = FALSE, trim = TRUE))
@@ -47,17 +66,17 @@ for (region in regions) {
     series <- data[data$EMModel == models[i], ]
     if (nrow(series) == 0) next
     x <- log10(series$ProductionCutMm)
-    has_error <- !is.na(series$StdErrGy) & series$StdErrGy > 0
-    arrows(x[has_error], series$MeanDosePerEventGy[has_error] - series$StdErrGy[has_error],
-           x[has_error], series$MeanDosePerEventGy[has_error] + series$StdErrGy[has_error],
+    has_error <- !is.na(series[[score$stderr]]) & series[[score$stderr]] > 0
+    arrows(x[has_error], series[[score$mean]][has_error] - series[[score$stderr]][has_error],
+           x[has_error], series[[score$mean]][has_error] + series[[score$stderr]][has_error],
            angle = 90, code = 3, length = 0.035, col = colors[i])
-    points(x, series$MeanDosePerEventGy, pch = symbols[i], col = colors[i], cex = 1.1)
+    points(x, series[[score$mean]], pch = symbols[i], col = colors[i], cex = 1.1)
   }
 }
 plot.new()
 legend("center", legend = models, col = colors, pch = symbols, bty = "n", cex = 1.2,
        title = "EM model")
-mtext(paste("Cs-137", args[2], "dose by scoring region"), outer = TRUE,
+mtext(paste("Cs-137", args[2], score$label, "by scoring region"), outer = TRUE,
       line = 1, cex = 1.3, font = 2)
 mtext("Error bars: +/- 1 standard error (when available)", outer = TRUE, line = 0)
 dev.off()

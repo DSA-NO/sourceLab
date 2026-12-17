@@ -78,11 +78,19 @@ These commands and `/sourceLab/update` are available only in `PreInit`; use a se
 
 The material choices are `G4_WATER` (the default, 1 g/cm3) and `G4_TISSUE_SOFT_ICRP` (1.03 g/cm3). The command applies to all five annuli and is available only before initialization; use separate runs for water and tissue. `run-cs137-water-annulus.mac` and `run-cs137-tissue-annulus.mac` provide the standard combinations. The `/sourceLab/output/geometry` value is a user-provided label, not a material selector; update that label when adapting an existing run macro.
 
-Dose, energy deposit, and charged track length are scored in five contiguous phantom annuli. Their boundaries, measured outward from the shell's outer surface, are 0, 0.07, 9.965, 10.035, 29.965 and 30.035 mm. These offsets stay fixed as the source radius or shell thickness changes. All annuli have the phantom height. Region 4 ends at the phantom's outer radius and borders the air world. The radius is derived from the source radius and wall thickness; `/sourceLab/geometry/phantomRadius` has been removed.
+Dose, energy deposit, charged track length, and energy-binned photon and electron fluence are scored in five contiguous phantom annuli. Their boundaries, measured outward from the shell's outer surface, are 0, 0.07, 9.965, 10.035, 29.965 and 30.035 mm. These offsets stay fixed as the source radius or shell thickness changes. All annuli have the phantom height. Region 4 ends at the phantom's outer radius and borders the air world. The radius is derived from the source radius and wall thickness; `/sourceLab/geometry/phantomRadius` has been removed.
 
 The source, shell, and phantom annuli are separate sibling volumes in the air world. Each primitive dose scorer uses its annulus's mass for the selected material. The existing `phantom` event ntuple and `run` summary contain whole-phantom scores, with dose calculated as total phantom energy deposit divided by total phantom mass. At run end, the mass-weighted sum of the five region doses and the accumulated whole-phantom dose are checked against total phantom energy divided by total mass (relative tolerance `1e-10`, with exact agreement for zero); a mismatch is fatal. Both calculations use the same region hits, so this checks scoring normalization and aggregation rather than independently validating the geometry or physics.
 
 The legacy `water_regions` and `water_region_run` tree names are retained for both materials; see [ANALYSIS.md](ANALYSIS.md) for their schemas. `/sourceLab/output/depth` remains metadata and defaults to `0 cm`.
+
+The fluence scorer accumulates particle-weighted step length divided by annulus
+volume, separately for photons and electrons. It bins steps by pre-step kinetic
+energy into 80 logarithmic bins from 0.1 keV to 2 MeV, plus underflow and
+overflow. The total includes both. Electron spectra can depend on step size
+and production cuts; convergence should be tested. The `fluence_statistics`
+ROOT tree holds per-event statistical moments for each annulus and energy bin;
+see [ANALYSIS.md](ANALYSIS.md) for units and interpretation.
 
 The default runs sample Cs-137 ions uniformly throughout the inner source cylinder. SourceLab configures the GPS position as a centered, unconfined cylinder and synchronizes its radius and half-height with the geometry. Particle identity, energy, and direction remain configurable with GPS commands. At the start of every run, all GPS sources must match the source cylinder; conflicting `/gps/pos/*` settings are rejected, not silently replaced. Additional GPS sources must also be configured to match.
 

@@ -1,5 +1,6 @@
 #include "SourceLabDetectorConstruction.hh"
 #include "SourceLabDetectorMessenger.hh"
+#include "SourceLabFluence.hh"
 
 #include <cmath>
 #include <string>
@@ -19,6 +20,7 @@
 #include "G4PVPlacement.hh"
 #include "G4PhysicalConstants.hh"
 #include "G4SDChargedFilter.hh"
+#include "G4SDParticleFilter.hh"
 #include "G4SDManager.hh"
 #include "G4SPSPosDistribution.hh"
 #include "G4SystemOfUnits.hh"
@@ -138,6 +140,13 @@ void SourceLabDetectorConstruction::ConstructSDandField()
   auto* charged = new G4SDChargedFilter("chargedFilter");
   trackLengthScorer->SetFilter(charged);
   phantomDetector->RegisterPrimitive(trackLengthScorer);
+
+  auto* photonFluence = new SourceLabFluenceScorer("PhotonFluence");
+  photonFluence->SetFilter(new G4SDParticleFilter("photonFilter", "gamma"));
+  phantomDetector->RegisterPrimitive(photonFluence);
+  auto* electronFluence = new SourceLabFluenceScorer("ElectronFluence");
+  electronFluence->SetFilter(new G4SDParticleFilter("electronFilter", "e-"));
+  phantomDetector->RegisterPrimitive(electronFluence);
 
   for (std::size_t i = 0; i < kWaterRegionCount; ++i) {
     SetSensitiveDetector("Phantom" + std::to_string(i), phantomDetector);
