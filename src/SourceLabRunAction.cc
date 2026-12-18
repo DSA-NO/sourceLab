@@ -1,6 +1,7 @@
 #include "SourceLabRunAction.hh"
 
 #include "SourceLabDetectorConstruction.hh"
+#include "SourceLabElectronSteps.hh"
 #include "SourceLabOutput.hh"
 
 #include "G4AccumulableManager.hh"
@@ -8,8 +9,10 @@
 #include "G4Exception.hh"
 #include "G4GeneralParticleSourceData.hh"
 #include "G4GenericMessenger.hh"
+#include "G4MultiFunctionalDetector.hh"
 #include "G4Run.hh"
 #include "G4RunManager.hh"
+#include "G4SDManager.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4Threading.hh"
 #include "G4UImanager.hh"
@@ -23,6 +26,7 @@
 #include <cmath>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 
 namespace SourceLab
 {
@@ -63,6 +67,20 @@ bool TryCanonicalSource(const G4String& source, G4String& canonical)
 }
 
 constexpr const char* kSourceCandidates = "unspecified cs137";
+
+SourceLabElectronSteps& ElectronSteps()
+{
+  auto* detector = dynamic_cast<G4MultiFunctionalDetector*>(
+    G4SDManager::GetSDMpointer()->FindSensitiveDetector("Phantom", false));
+  if (detector) {
+    for (G4int i = 0; i < detector->GetNumberOfPrimitives(); ++i) {
+      if (auto* steps = dynamic_cast<SourceLabElectronSteps*>(detector->GetPrimitive(i))) return *steps;
+    }
+  }
+  G4Exception("SourceLabRunAction::ElectronSteps", "SourceLabSteps003",
+              FatalException, "Enabled electron step scorer is missing.");
+  throw std::runtime_error("Enabled electron step scorer is missing.");
+}
 
 void ValidateSourceGeometry(const DetectorConfig& config)
 {
@@ -201,6 +219,7 @@ SourceLabRunAction::SourceLabRunAction(SourceLabDetectorConstruction* detectorCo
   analysisManager->FinishNtuple(fWaterRegionRunNtupleId);
   fStatisticsNtupleId = SourceLabScoreStatistics::CreateNtuple();
   fFluenceStatisticsNtupleId = SourceLabFluenceStatistics::CreateNtuple();
+  fElectronStepsNtupleId = SourceLabElectronSteps::CreateNtuple();
 }
 
 void SourceLabRunAction::ConfigureCommands()
@@ -314,6 +333,10 @@ void SourceLabRunAction::BeginOfRunAction(const G4Run* run)
   }
   auto* accumulableManager = G4AccumulableManager::Instance();
   accumulableManager->Reset();
+  if (fDetectorConstruction->GetConfig().recordElectronSteps
+      && (!G4Threading::IsMultithreadedApplication() || !isMaster)) {
+    ElectronSteps().ResetRun();
+  }
 
   auto* analysisManager = G4AnalysisManager::Instance();
   analysisManager->Reset();
@@ -417,6 +440,9 @@ void SourceLabRunAction::EndOfRunAction(const G4Run* run)
       fRegionStatistics[i].WriteRows(fStatisticsNtupleId, static_cast<G4int>(i));
     }
     fFluenceStatistics.WriteRows(fFluenceStatisticsNtupleId);
+    if (fDetectorConstruction->GetConfig().recordElectronSteps) {
+      ElectronSteps().WriteRows(fElectronStepsNtupleId);
+    }
   }
   analysisManager->Write();
   analysisManager->CloseFile(false);

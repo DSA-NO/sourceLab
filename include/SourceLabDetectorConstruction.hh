@@ -34,10 +34,11 @@ struct WaterRegion
 struct DetectorConfig
 {
   G4double worldSize = 30.0 * cm;              ///< Cube side length, 10 cm to 1 m.
-  G4double phantomHeight = 5.0 * cm;           ///< Cylinder height, 1 to 10 cm.
+  G4double phantomHeight = 1.0 * cm;           ///< Cylinder height, 0.5 to 10 cm.
   G4double sourceRadius = 2.375 * mm;          ///< Source cylinder radius, 1 to 10 mm.
   G4double sourceShellThickness = 0.8 * mm;    ///< Radial shell thickness, 0.1 to 20 mm.
   G4String phantomMaterial = "G4_WATER";       ///< Material name for phantom (from NIST).
+  G4bool recordElectronSteps = false;           ///< Enable passive step-length diagnostics.
 };
 
 /// Initialize the GPS position to the centered source cylinder.
@@ -107,7 +108,7 @@ class SourceLabDetectorConstruction : public G4VUserDetectorConstruction
     /// Creates a detector messenger for interactive configuration.
     /// Default configuration includes:
     /// - 30 cm × 30 cm × 30 cm world volume
-    /// - 5 cm height cylindrical water phantom
+    /// - 1 cm height cylindrical water phantom
     /// - Source cylinder radius 2.375 mm, with 0.8 mm shell thickness
     /// - 5 concentric water regions for scoring
     SourceLabDetectorConstruction();
@@ -145,7 +146,7 @@ class SourceLabDetectorConstruction : public G4VUserDetectorConstruction
     void SetWorldSize(G4double worldSize);
 
     /// @brief Set phantom height.
-    /// @param height Height of cylindrical phantom (1 to 10 cm, inclusive).
+    /// @param height Height of cylindrical phantom (0.5 to 10 cm, inclusive).
     void SetPhantomHeight(G4double height);
 
     /// @brief Set source cylinder radius.
@@ -159,6 +160,7 @@ class SourceLabDetectorConstruction : public G4VUserDetectorConstruction
     /// @brief Set phantom material.
     /// @param material NIST material name (e.g., "G4_WATER", "G4_TISSUE_SOFT_ICRP").
     void SetPhantomMaterial(const G4String& material);
+    void SetRecordElectronSteps(G4bool enabled);
 
     /// @brief Get world volume side length.
     /// @return Side length in Geant4 internal units.

@@ -1,5 +1,6 @@
 #include "SourceLabDetectorConstruction.hh"
 #include "SourceLabDetectorMessenger.hh"
+#include "SourceLabElectronSteps.hh"
 #include "SourceLabFluence.hh"
 
 #include <cmath>
@@ -47,7 +48,7 @@ void RequireRange(G4double value, G4double minimum, G4double maximum, const char
 void ValidateDimensions(const DetectorConfig& config)
 {
   RequireRange(config.worldSize, 10. * cm, 1. * m, "worldSize");
-  RequireRange(config.phantomHeight, 1. * cm, 10. * cm, "phantomHeight");
+  RequireRange(config.phantomHeight, 0.5 * cm, 10. * cm, "phantomHeight");
   RequireRange(config.sourceRadius, 1. * mm, 10. * mm, "sourceRadius");
   RequireRange(config.sourceShellThickness, 0.1 * mm, 20. * mm, "sourceShellThickness");
 }
@@ -147,10 +148,20 @@ void SourceLabDetectorConstruction::ConstructSDandField()
   auto* electronFluence = new SourceLabFluenceScorer("ElectronFluence");
   electronFluence->SetFilter(new G4SDParticleFilter("electronFilter", "e-"));
   phantomDetector->RegisterPrimitive(electronFluence);
+  if (fConfig.recordElectronSteps) {
+    auto* electronSteps = new SourceLabElectronSteps("ElectronSteps");
+    electronSteps->SetFilter(new G4SDParticleFilter("electronStepsFilter", "e-"));
+    phantomDetector->RegisterPrimitive(electronSteps);
+  }
 
   for (std::size_t i = 0; i < kWaterRegionCount; ++i) {
     SetSensitiveDetector("Phantom" + std::to_string(i), phantomDetector);
   }
+}
+
+void SourceLabDetectorConstruction::SetRecordElectronSteps(G4bool enabled)
+{
+  fConfig.recordElectronSteps = enabled;
 }
 
 void SourceLabDetectorConstruction::SetWorldSize(G4double worldSize)
@@ -161,7 +172,7 @@ void SourceLabDetectorConstruction::SetWorldSize(G4double worldSize)
 
 void SourceLabDetectorConstruction::SetPhantomHeight(G4double height)
 {
-  RequireRange(height, 1. * cm, 10. * cm, "phantomHeight");
+  RequireRange(height, 0.5 * cm, 10. * cm, "phantomHeight");
   auto config = fConfig;
   config.phantomHeight = height;
   SetConfig(config);

@@ -3,6 +3,7 @@
 #include "SourceLabDetectorConstruction.hh"
 
 #include "G4UIcmdWithADoubleAndUnit.hh"
+#include "G4UIcmdWithABool.hh"
 #include "G4UIcmdWithAString.hh"
 #include "G4UIdirectory.hh"
 
@@ -16,6 +17,13 @@ SourceLabDetectorMessenger::SourceLabDetectorMessenger(SourceLabDetectorConstruc
 
   auto* rootDir = new G4UIdirectory("/sourceLab/");
   rootDir->SetGuidance("sourceLab controls");
+  auto* diagnosticDir = new G4UIdirectory("/sourceLab/diagnostic/");
+  diagnosticDir->SetGuidance("Optional simulation diagnostics");
+
+  fElectronStepsCmd = new G4UIcmdWithABool("/sourceLab/diagnostic/electronSteps", this);
+  fElectronStepsCmd->SetGuidance("Record electron step-length statistics in phantom annuli.");
+  fElectronStepsCmd->SetParameterName("enabled", false);
+  fElectronStepsCmd->AvailableForStates(G4State_PreInit);
 
   fSetWorldSizeCmd = new G4UIcmdWithADoubleAndUnit("/sourceLab/geometry/worldSize", this);
   fSetWorldSizeCmd->SetGuidance("Set the cubic world side length");
@@ -28,7 +36,7 @@ SourceLabDetectorMessenger::SourceLabDetectorMessenger(SourceLabDetectorConstruc
   fSetPhantomHeightCmd->SetGuidance("Set the phantom height");
   fSetPhantomHeightCmd->SetParameterName("height", false);
   fSetPhantomHeightCmd->SetDefaultUnit("cm");
-  fSetPhantomHeightCmd->SetRange("height >= 1 && height <= 10");
+  fSetPhantomHeightCmd->SetRange("height >= 0.5 && height <= 10");
   fSetPhantomHeightCmd->AvailableForStates(G4State_PreInit);
 
   fSetSourceRadiusCmd = new G4UIcmdWithADoubleAndUnit("/sourceLab/geometry/sourceRadius", this);
@@ -67,13 +75,17 @@ SourceLabDetectorMessenger::~SourceLabDetectorMessenger()
   delete fSetSourceRadiusCmd;
   delete fSetSourceShellThicknessCmd;
   delete fSetPhantomMaterialCmd;
+  delete fElectronStepsCmd;
   delete fUpdateCmd;
   delete fPrintCmd;
 }
 
 void SourceLabDetectorMessenger::SetNewValue(G4UIcommand* command, G4String newValue)
 {
-  if (command == fSetWorldSizeCmd) {
+  if (command == fElectronStepsCmd) {
+    fDetector->SetRecordElectronSteps(fElectronStepsCmd->GetNewBoolValue(newValue));
+  }
+  else if (command == fSetWorldSizeCmd) {
     fDetector->SetWorldSize(fSetWorldSizeCmd->GetNewDoubleValue(newValue));
   }
   else if (command == fSetPhantomHeightCmd) {
@@ -102,6 +114,9 @@ G4String SourceLabDetectorMessenger::GetCurrentValue(G4UIcommand* command)
     return G4UIcommand::ConvertToString(fDetector->GetWorldSize(), "cm");
   }
   const auto config = fDetector->GetConfig();
+  if (command == fElectronStepsCmd) {
+    return G4UIcommand::ConvertToString(config.recordElectronSteps);
+  }
   if (command == fSetPhantomHeightCmd) {
     return G4UIcommand::ConvertToString(config.phantomHeight, "cm");
   }

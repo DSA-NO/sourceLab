@@ -1,9 +1,9 @@
 args <- commandArgs(trailingOnly = TRUE)
-if (!length(args) %in% c(3, 4)) {
-  stop("Usage: Rscript plot_cut_study.R summary.csv material output.svg [quantity]")
+if (!length(args) %in% c(3, 4, 5)) {
+  stop("Usage: Rscript plot_cut_study.R summary.csv material output.svg [quantity] [height-cm]")
 }
 
-quantity <- if (length(args) == 4) args[4] else "dose"
+quantity <- if (length(args) >= 4) args[4] else "dose"
 score <- switch(quantity,
   dose = list(mean = "MeanDosePerEventGy", stderr = "StdErrGy",
               label = "dose", unit = "Gy"),
@@ -24,6 +24,19 @@ if (!all(c(score$mean, score$stderr) %in% names(scores))) {
   stop("Missing ", score$label, " statistics in ", args[1])
 }
 scores <- scores[scores$Material == args[2] & scores$Region != "whole", ]
+height_label <- ""
+if ("HeightCm" %in% names(scores)) {
+  if (length(args) == 5) {
+    height <- as.numeric(args[5])
+    if (!is.finite(height)) stop("Invalid height")
+    scores <- scores[!is.na(scores$HeightCm) & scores$HeightCm == height, ]
+  } else if (anyNA(scores$HeightCm) || length(unique(scores$HeightCm)) != 1) {
+    stop("Select a single height for plotting")
+  }
+  if (nrow(scores)) height_label <- paste("-", unique(scores$HeightCm), "cm")
+} else if (length(args) == 5) {
+  stop("Missing HeightCm column")
+}
 scores <- scores[!is.na(scores[[score$mean]]), ]
 if (nrow(scores) == 0) {
   stop("No region ", score$label, " statistics available for ", args[2])
@@ -76,7 +89,7 @@ for (region in regions) {
 plot.new()
 legend("center", legend = models, col = colors, pch = symbols, bty = "n", cex = 1.2,
        title = "EM model")
-mtext(paste("Cs-137", args[2], score$label, "by scoring region"), outer = TRUE,
+mtext(paste("Cs-137", args[2], score$label, "by scoring region", height_label), outer = TRUE,
       line = 1, cex = 1.3, font = 2)
 mtext("Error bars: +/- 1 standard error (when available)", outer = TRUE, line = 0)
 dev.off()

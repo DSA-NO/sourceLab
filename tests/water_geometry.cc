@@ -34,6 +34,7 @@ int main(int argc, char** argv)
 {
   SourceLab::SourceLabDetectorConstruction detector;
   auto config = detector.GetConfig();
+  Check(Close(config.phantomHeight, 1. * cm));
   const bool tissue = argc > 1 && std::string(argv[1]) == "tissue";
   auto* ui = G4UImanager::GetUIpointer();
   Check(ui->ApplyCommand("/sourceLab/geometry/phantomMaterial invalid") != 0);
@@ -52,9 +53,9 @@ int main(int argc, char** argv)
     {"/sourceLab/geometry/worldSize 100 mm", "/sourceLab/geometry/worldSize 1 m",
      "/sourceLab/geometry/worldSize 99 mm", "/sourceLab/geometry/worldSize 101 cm",
      &SourceLab::DetectorConfig::worldSize, 10. * cm, 1. * m},
-    {"/sourceLab/geometry/phantomHeight 10 mm", "/sourceLab/geometry/phantomHeight 0.1 m",
-     "/sourceLab/geometry/phantomHeight 9 mm", "/sourceLab/geometry/phantomHeight 101 mm",
-     &SourceLab::DetectorConfig::phantomHeight, 1. * cm, 10. * cm},
+    {"/sourceLab/geometry/phantomHeight 5 mm", "/sourceLab/geometry/phantomHeight 0.1 m",
+     "/sourceLab/geometry/phantomHeight 4.9 mm", "/sourceLab/geometry/phantomHeight 101 mm",
+     &SourceLab::DetectorConfig::phantomHeight, 0.5 * cm, 10. * cm},
     {"/sourceLab/geometry/sourceRadius 0.1 cm", "/sourceLab/geometry/sourceRadius 1 cm",
      "/sourceLab/geometry/sourceRadius 0.9 mm", "/sourceLab/geometry/sourceRadius 1.01 cm",
      &SourceLab::DetectorConfig::sourceRadius, 1. * mm, 10. * mm},
@@ -81,6 +82,10 @@ int main(int argc, char** argv)
     config.sourceShellThickness = 1.25 * mm;
     detector.SetConfig(config);
   }
+  if (argc > 1 && std::string(argv[1]) == "short") {
+    config.phantomHeight = 0.5 * cm;
+    detector.SetConfig(config);
+  }
   if (argc > 1 && std::string(argv[1]) == "extreme") {
     config.worldSize = 1. * m;
     config.phantomHeight = 10. * cm;
@@ -89,6 +94,12 @@ int main(int argc, char** argv)
     detector.SetConfig(config);
   }
   auto* world = detector.Construct();
+  for (const auto* name : {"Source", "SourceShell"}) {
+    const auto* volume = G4PhysicalVolumeStore::GetInstance()->GetVolume(name);
+    Check(volume != nullptr);
+    const auto* solid = dynamic_cast<const G4Tubs*>(volume->GetLogicalVolume()->GetSolid());
+    Check(solid && Close(2. * solid->GetZHalfLength(), config.phantomHeight));
+  }
   const auto wall = config.sourceRadius + config.sourceShellThickness;
   const std::array<G4double, 6> boundaries{
     wall, wall + 0.07 * mm, wall + 9.965 * mm,

@@ -21,18 +21,20 @@ if(BUILD_TESTING)
   target_include_directories(score_statistics_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_link_libraries(score_statistics_test PRIVATE ${Geant4_LIBRARIES})
   add_test(NAME score_statistics COMMAND score_statistics_test)
-  add_executable(fluence_scorer_test tests/fluence_scorer.cc src/SourceLabFluence.cc)
+  add_executable(fluence_scorer_test tests/fluence_scorer.cc src/SourceLabFluence.cc src/SourceLabElectronSteps.cc)
   target_include_directories(fluence_scorer_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_link_libraries(fluence_scorer_test PRIVATE ${Geant4_LIBRARIES})
   add_test(NAME fluence_scorer COMMAND fluence_scorer_test)
   add_executable(water_geometry_test
     tests/water_geometry.cc
     src/SourceLabDetectorConstruction.cc
+    src/SourceLabElectronSteps.cc
     src/SourceLabFluence.cc
     src/SourceLabDetectorMessenger.cc)
   target_include_directories(water_geometry_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
   target_link_libraries(water_geometry_test PRIVATE ${Geant4_LIBRARIES})
   add_test(NAME water_geometry_default COMMAND water_geometry_test)
+  add_test(NAME water_geometry_short COMMAND water_geometry_test short)
   add_test(NAME water_geometry_custom COMMAND water_geometry_test custom)
   add_test(NAME water_geometry_extreme COMMAND water_geometry_test extreme)
   add_test(NAME tissue_geometry COMMAND water_geometry_test tissue)
@@ -55,6 +57,7 @@ set(SOURCELAB_REQUIRED_MACROS
   run-cs137-water-annulus.mac
   run-cs137-tissue-annulus.mac
   run-cs137-water-annulus-1e7-events.mac
+  run-cs137-water-electron-steps.mac
   run-cs137-tissue-annulus-1e7-events.mac
   setup-source-geometry.mac
   source-cs137.mac

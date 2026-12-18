@@ -42,6 +42,42 @@ The script handles:
 - Large files efficiently (reads only metadata and statistics trees)
 - Current five-region and older six-region geometries
 
+## Electron step-length diagnostic
+
+The optional diagnostic records the actual Geant4 electron step lengths in
+each phantom annulus without changing the stepping or physics. It is off by
+default; enable it before `/run/initialize` with
+`/sourceLab/diagnostic/electronSteps true`. A 100,000-event water example with
+the 0.003 mm production cut is provided:
+
+```bash
+./scripts/run-micromamba.sh exec cmake --build build --parallel 4
+./scripts/run-micromamba.sh exec ./build/sourceLab -t 4 \
+  -b macros/run-cs137-water-electron-steps.mac
+./scripts/run-micromamba.sh exec python analysis/summarize_electron_steps.py \
+  /path/to/sourceLab-output.root
+```
+
+Use the printed `Output path:` as the ROOT file. The report pools worker
+histograms and shows the number of steps, mean, approximate median/90th/99th
+percentile bin intervals, maximum, and fractions at or above 5, 10, 35, and
+70 µm. Percentiles describe steps, not independent source histories; steps
+within a history are correlated. A 100,000-event run is a pilot, not a
+precision study.
+
+The `electron_steps` tree contains per-worker, per-annulus histograms of
+unweighted `G4Step::GetStepLength()` values, including underflow and overflow.
+Only electron steps dispatched to the phantom sensitive detector are counted;
+zero-length steps without energy deposit are not dispatched. The pre-step
+volume identifies the annulus. Each row has `ThreadId`, `Region`, `Bin`,
+`LowerMm`, `UpperMm`, `Count`, `TotalLengthMm`, and `MaxLengthMm`; an upper
+edge of -1 indicates overflow. Each bin is lower-inclusive and upper-exclusive.
+Counts are stored as exact integers in double-precision columns, with a fatal
+error if a per-worker bin count exceeds the exactly representable range. The
+tree is empty when disabled. Old ROOT files cannot supply these statistics.
+Reported step lengths are the Geant4 step lengths, not dynamically proposed
+limits or necessarily straight-line displacements.
+
 ## Production-cut and EM-model study
 
 Run the 10-million-event water and tissue macros across the three EM models and
@@ -52,7 +88,7 @@ four production range cuts:
 ./scripts/run-micromamba.sh exec python analysis/run_cut_study.py --threads 16
 ```
 
-The default matrix is 24 sequential runs: both materials, `option4`,
+The default matrix is 24 sequential runs at 1 cm height: both materials, `option4`,
 `livermore`, and `penelope`, and cuts of `0.1`, `0.03`, `0.01`, and `0.003` mm.
 The application must be built first. For a quick end-to-end check, reduce the
 event count:
@@ -62,12 +98,30 @@ event count:
   --models option4 --materials water --cuts 0.01 --events 100 --threads 1
 ```
 
+For an optional height sweep, use for example:
+
+```bash
+./scripts/run-micromamba.sh exec python analysis/run_cut_study.py \
+  --heights-cm 0.5 1 5 --repeats 3 --threads 16
+```
+
+Height applies equally to the source cylinder, wall and phantom. With the
+other defaults and three repeats this is 216 runs. The runner substitutes the
+height in the standard geometry setup before initialization. All heights must
+be unique and in the inclusive range 0.5–10 cm. A 5 cm run reproduces the
+NORDOS task height; the default changed from 5 cm to 1 cm.
+
 Each study gets a new directory under `output/` (or use `--output-dir`).
 It contains per-run ROOT files, text reports with pooled dose statistics, and
 logs for each run. `summary.csv` contains whole-phantom and per-annulus dose,
 energy deposit, and charged-particle track length for every configuration:
 mean per event, sample standard deviation, standard error, relative standard
 error, and total for each quantity. The units are Gy, MeV, and mm, respectively.
+Both CSV files include `HeightCm`, and each run tag and manifest entry includes
+the height. Annulus masses in `summary.csv` allow dose and deposited energy to
+be compared together. Scores are per event, not exposure-scaled: comparing at
+fixed total activity uses the same decay count for every height, whereas fixed
+activity per source mass requires height-dependent decay counts.
 The existing dose columns retain their names; the new columns use `Edep` and
 `TrackLength` in their names. Per-run reports provide the same statistics.
 For each annulus, `summary.csv` and the per-run reports also provide integrated
@@ -82,14 +136,14 @@ exposure-scaled value.
 
 `summary.md` provides whole-phantom comparison tables and embedded SVG plots
 of each quantity's mean per event versus production cut for every scoring
-annulus. Each material and quantity has its own figure, each annulus has its
+annulus. Each height, material and quantity has its own figure, each annulus has its
 own vertical scale, and symbols distinguish EM models. Error bars show one
 statistical standard error when available; uncertainties do not include
 systematic effects. Track length combines charged-particle species and is not
 electron or photon fluence.
 
 The report also contains photon and electron energy spectra for each material
-and EM model, with one panel per annulus. Each finite bin is plotted as mean
+and EM model, separately for each height, with one panel per annulus. Each finite bin is plotted as mean
 fluence per event divided by its width in keV (cm^-2 keV^-1 per event).
 Cuts use different colors; independent repeats are drawn separately with
 line styles cycling after six repeats, not pooled. Both axes are logarithmic,
@@ -118,10 +172,11 @@ For example:
 ```
 
 Each configuration and repeat gets a deterministic, distinct seed pair derived
-from the base seed (default: `12345`), material, EM model, cut, event count,
+from the base seed (default: `12345`), material, EM model, cut, height, event count,
 and repeat number. The same inputs reproduce the same pairs even when running
-a subset or changing job order; change `--base-seed` for a new study. Duplicate
-pairs within a study are rejected. Different seed pairs are intended to provide
+a subset or changing job order; change `--base-seed` for a new study. Seed
+pairs differ from earlier versions, which did not include height in the seed.
+Duplicate pairs within a study are rejected. Different seed pairs are intended to provide
 separate pseudorandom streams, not a mathematical guarantee of non-overlap or
 statistical independence.
 The runner sets `/random/setSeeds` before initialization. Seeds and repeat

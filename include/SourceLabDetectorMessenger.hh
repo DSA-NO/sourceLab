@@ -5,6 +5,7 @@
 
 class G4UIcmdWithADoubleAndUnit;
 class G4UIcmdWithAString;
+class G4UIcmdWithABool;
 class G4UIcommand;
 
 namespace SourceLab
@@ -82,6 +83,7 @@ class SourceLabDetectorMessenger : public G4UImessenger
     G4UIcmdWithADoubleAndUnit* fSetSourceRadiusCmd = nullptr;        ///< Source radius command.
     G4UIcmdWithADoubleAndUnit* fSetSourceShellThicknessCmd = nullptr; ///< Source shell thickness command.
     G4UIcmdWithAString* fSetPhantomMaterialCmd = nullptr;            ///< Phantom material command.
+    G4UIcmdWithABool* fElectronStepsCmd = nullptr;
 
     G4UIcommand* fUpdateCmd = nullptr;  ///< Update geometry command.
     G4UIcommand* fPrintCmd = nullptr;   ///< Print configuration command.

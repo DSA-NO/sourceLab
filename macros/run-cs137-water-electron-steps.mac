@@ -1,0 +1,11 @@
+# Passive electron step-length diagnostic; Geant4 stepping is unchanged.
+/control/macroPath .:macros:../macros
+/sourceLab/diagnostic/electronSteps true
+/sourceLab/geometry/phantomMaterial G4_WATER
+/sourceLab/output/tag cs137-water-electron-steps
+/sourceLab/output/geometry water-annulus
+/run/setCut 0.003 mm
+/control/execute setup-source-geometry.mac
+/control/execute source-cs137.mac
+/run/printProgress 20000
+/run/beamOn 100000

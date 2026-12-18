@@ -21,7 +21,7 @@ SourceLab is a Geant4 application for simulating a radioactive source capsule an
 
 **Key Properties**:
 - **World**: 30 cm (default) cubic air volume
-- **Phantom**: 5 cm (default) height cylindrical water volume
+- **Phantom**: 1 cm (default) height cylindrical water volume
 - **Source**: Central radiation source with configurable shell dimensions
 - **Phantom Regions**: 5 unequal-mass concentric annuli, all used for scoring. See [REFERENCE.md](REFERENCE.md#source-and-phantom-geometry) for their dimensions.
 

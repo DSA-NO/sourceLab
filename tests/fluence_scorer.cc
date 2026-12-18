@@ -1,4 +1,5 @@
 #include "SourceLabFluence.hh"
+#include "SourceLabElectronSteps.hh"
 
 #include "G4Box.hh"
 #include "G4Electron.hh"
@@ -53,6 +54,9 @@ class Detector : public G4VUserDetectorConstruction
       reference->SetFilter(new G4SDParticleFilter(particle + "RefFilter", particle));
       detector->RegisterPrimitive(reference);
     }
+    auto* steps = new SourceLab::SourceLabElectronSteps("ElectronSteps");
+    steps->SetFilter(new G4SDParticleFilter("StepFilter", "e-"));
+    detector->RegisterPrimitive(steps);
     SetSensitiveDetector("Cell", detector);
   }
 };
@@ -108,6 +112,13 @@ class EventCheck : public G4UserEventAction
       Check(std::abs(*bin->second - *ref->second) < 1.e-12 / mm2);
       Check(std::abs(*bin->second - 0.01 / mm2) < 1.e-12 / mm2);
     }
+    auto* detector = dynamic_cast<G4MultiFunctionalDetector*>(manager->FindSensitiveDetector("Test"));
+    Check(detector);
+    auto* steps = dynamic_cast<SourceLab::SourceLabElectronSteps*>(detector->GetPrimitive(4));
+    Check(steps);
+    const auto expected = static_cast<std::uint64_t>((event->GetEventID() + 1) / 2);
+    Check(steps->Count(0) == expected);
+    Check(std::abs(steps->TotalLength(0) - expected * 10. * mm) < 1.e-12 * mm);
   }
 };
 }
@@ -121,4 +132,9 @@ int main()
   run.SetUserAction(new EventCheck);
   run.Initialize();
   run.BeamOn(6);
+  auto* detector = dynamic_cast<G4MultiFunctionalDetector*>(
+    G4SDManager::GetSDMpointer()->FindSensitiveDetector("Test"));
+  auto* steps = dynamic_cast<SourceLab::SourceLabElectronSteps*>(detector->GetPrimitive(4));
+  steps->ResetRun();
+  Check(steps->Count(0) == 0 && steps->TotalLength(0) == 0.);
 }

@@ -1,6 +1,6 @@
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) != 5) {
-  stop("Usage: Rscript plot_fluence_spectrum.R fluence.csv material model particle output.svg")
+if (!length(args) %in% c(5, 6)) {
+  stop("Usage: Rscript plot_fluence_spectrum.R fluence.csv material model particle output.svg [height-cm]")
 }
 
 scores <- read.csv(args[1], stringsAsFactors = FALSE)
@@ -10,6 +10,19 @@ required <- c("Material", "EMModel", "ProductionCutMm", "Repeat", "Region",
 if (!all(required %in% names(scores))) stop("Missing fluence spectrum columns in ", args[1])
 scores <- scores[scores$Material == args[2] & scores$EMModel == args[3] &
                  scores$Particle == args[4], ]
+height_label <- ""
+if ("HeightCm" %in% names(scores)) {
+  if (length(args) == 6) {
+    height <- as.numeric(args[6])
+    if (!is.finite(height)) stop("Invalid height")
+    scores <- scores[!is.na(scores$HeightCm) & scores$HeightCm == height, ]
+  } else if (anyNA(scores$HeightCm) || length(unique(scores$HeightCm)) != 1) {
+    stop("Select a single height for plotting")
+  }
+  if (nrow(scores)) height_label <- paste("-", unique(scores$HeightCm), "cm")
+} else if (length(args) == 6) {
+  stop("Missing HeightCm column")
+}
 if (nrow(scores) == 0) stop("No fluence spectra for requested configuration")
 
 finite <- scores[scores$Bin > 0 & !is.na(scores$UpperEnergyKeV), ]
@@ -63,7 +76,7 @@ legend("top", legend = format(cuts, trim = TRUE, scientific = FALSE),
 legend("bottom", legend = paste("Repeat", repeats), title = "Independent runs",
        col = "black", lty = line_types, lwd = 1.5, bty = "n")
 particle <- if (args[4] == "gamma") "photon" else if (args[4] == "e-") "electron" else args[4]
-mtext(paste("Cs-137", args[2], args[3], particle, "fluence spectra"), outer = TRUE,
+mtext(paste("Cs-137", args[2], args[3], particle, "fluence spectra", height_label), outer = TRUE,
       line = 1, cex = 1.3, font = 2)
 mtext("Finite bins only; zero bins are omitted on the logarithmic scale", outer = TRUE, line = 0)
 dev.off()

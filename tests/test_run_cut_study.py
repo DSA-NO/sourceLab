@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,6 +25,7 @@ from analysis.run_cut_study import (
     analyze_job,
     format_optional,
     make_plan,
+    parse_arguments,
     render_macro,
     run_job,
     write_region_plots,
@@ -39,6 +41,7 @@ class CutStudyTests(unittest.TestCase):
 
         self.assertEqual(len(jobs), 24)
         self.assertEqual({job.events for job in jobs}, {10_000_000})
+        self.assertEqual({job.height_cm for job in jobs}, {1.0})
         self.assertEqual(
             {
                 (job.material, job.model, job.cut_mm)
@@ -76,6 +79,19 @@ class CutStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate random seed pair"):
                 make_plan(["option4"], [0.01, 0.1], ["water"])
 
+    def test_height_sweep_and_validation(self):
+        jobs = make_plan(["option4"], [0.003], ["tissue"], heights_cm=[0.5, 1, 5])
+        self.assertEqual([job.height_cm for job in jobs], [0.5, 1, 5])
+        self.assertEqual(len({job.tag for job in jobs}), 3)
+        self.assertEqual(len({(job.seed1, job.seed2) for job in jobs}), 3)
+        subset = make_plan(["option4"], [0.003], ["tissue"], heights_cm=[5])
+        self.assertEqual(jobs[-1], subset[0])
+        self.assertEqual(parse_arguments(["--heights-cm", "0.5", "1", "5"]).heights_cm,
+                         [0.5, 1, 5])
+        for values in (["0.49"], ["10.1"], ["1", "1"], ["nan"]):
+            with self.subTest(values=values), self.assertRaises(SystemExit):
+                parse_arguments(["--heights-cm", *values])
+
     def test_macro_override_is_applied_before_initialization(self):
         template_path = PROJECT / "macros" / MATERIALS["water"]["macro"]
         template = template_path.read_text(encoding="utf-8")
@@ -83,6 +99,7 @@ class CutStudyTests(unittest.TestCase):
         rendered = render_macro(
             template,
             cut_mm=0.01,
+            height_cm=0.5,
             tag="cut-study-water-option4-n100-cut-0p01mm",
             seed1=12345,
             seed2=67890,
@@ -98,10 +115,14 @@ class CutStudyTests(unittest.TestCase):
         )
         self.assertLess(
             rendered.index("/run/setCut "),
-            rendered.index("/control/execute setup-source-geometry.mac"),
+            rendered.index("\n/run/initialize\n"),
         )
+        self.assertIn("/sourceLab/geometry/phantomHeight 0.5 cm\n", rendered)
+        self.assertNotIn("/control/execute setup-source-geometry.mac", rendered)
+        self.assertLess(rendered.index("/sourceLab/geometry/phantomHeight"),
+                        rendered.index("\n/run/initialize\n"))
         with self.assertRaisesRegex(ValueError, "must not override"):
-            render_macro("/random/setSeeds 1 2\n" + template, cut_mm=0.01,
+            render_macro("/random/setSeeds 1 2\n" + template, cut_mm=0.01, height_cm=0.5,
                          tag="test", seed1=12345, seed2=67890)
 
     def test_run_job_passes_planned_seeds_to_geant4(self):
@@ -126,13 +147,14 @@ class CutStudyTests(unittest.TestCase):
                 f"/random/setSeeds {job.seed1} {job.seed2}\n"
             ))
             self.assertLess(captured[0].index("/random/setSeeds"),
-                            captured[0].index("/control/execute setup-source-geometry.mac"))
+                            captured[0].index("\n/run/initialize\n"))
 
     def test_summary_handles_undefined_uncertainties(self):
         job = StudyJob(
             material="water",
             model="option4",
             cut_mm=0.01,
+            height_cm=1,
             events=1,
             tag="cut-study-water-option4-n1-cut-0p01mm",
             macro=PROJECT / "macros" / MATERIALS["water"]["macro"],
@@ -148,6 +170,7 @@ class CutStudyTests(unittest.TestCase):
                 "Material": "G4_WATER",
                 "EMModel": job.model,
                 "ProductionCutMm": job.cut_mm,
+                "HeightCm": job.height_cm,
                 "Repeat": job.repeat,
                 "Region": "whole",
                 "MeanDosePerEventGy": None,
@@ -173,6 +196,7 @@ class CutStudyTests(unittest.TestCase):
                           quantities=("Dose", "Edep", "TrackL"), include_fluence=True)
             rows, spectra = analyze_job(job, root, report)
             self.assertEqual(len(rows), 6)
+            self.assertEqual({row["HeightCm"] for row in rows + spectra}, {1.0})
             whole = next(row for row in rows if row["Region"] == "whole")
             self.assertAlmostEqual(whole["MeanDosePerEventGy"], 6.0)
             self.assertAlmostEqual(whole["MeanEdepPerEventMeV"], 6.0)
@@ -218,7 +242,7 @@ class CutStudyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output_dir = Path(directory)
             rows = []
-            for material in ("G4_WATER", "G4_TISSUE_SOFT_ICRP"):
+            for material, height in product(("G4_WATER", "G4_TISSUE_SOFT_ICRP"), (0.5, 1)):
                 for region in range(5):
                     for model, cut, mean, stderr in (
                         ("option4", 0.01, 2e-12, 0.5e-12),
@@ -228,6 +252,7 @@ class CutStudyTests(unittest.TestCase):
                             "Material": material,
                             "EMModel": model,
                             "ProductionCutMm": cut,
+                            "HeightCm": height,
                             "Region": region,
                             "InnerRadiusMm": region + 1,
                             "OuterRadiusMm": region + 1.07,
@@ -242,22 +267,23 @@ class CutStudyTests(unittest.TestCase):
             write_summary_csv(csv_path, rows)
 
             plots = write_region_plots(csv_path, rows, output_dir)
-            self.assertEqual(len(plots), 6)
-            for _, _, plot_path in plots:
+            self.assertEqual(len(plots), 12)
+            for _, _, _, plot_path in plots:
                 self.assertIn("<svg", plot_path.read_text(encoding="utf-8"))
             summary_path = output_dir / "summary.md"
             write_summary_markdown(summary_path, [], [], output_dir, plots)
             summary = summary_path.read_text(encoding="utf-8")
-            self.assertIn("![water region doses](dose-regions-water.svg)", summary)
-            self.assertIn("![tissue region doses](dose-regions-tissue.svg)", summary)
-            self.assertIn("![water region energy deposit](edep-regions-water.svg)", summary)
-            self.assertIn("![tissue region charged track length](track-length-regions-tissue.svg)", summary)
+            self.assertIn("![water region doses](dose-regions-water-height-0p5cm.svg)", summary)
+            self.assertIn("![tissue region doses](dose-regions-tissue-height-1cm.svg)", summary)
+            self.assertIn("![water region energy deposit](edep-regions-water-height-1cm.svg)", summary)
+            self.assertIn("![tissue region charged track length](track-length-regions-tissue-height-1cm.svg)", summary)
             self.assertIn("Track length is not particle-specific fluence", summary)
             self.assertIn("Each region has its own vertical scale", summary)
 
     def test_plot_failure_is_reported(self):
         row = {
             "Material": "G4_WATER",
+            "HeightCm": 1,
             "Region": 0,
             "MeanDosePerEventGy": 1.0,
         }
@@ -281,19 +307,22 @@ class CutStudyTests(unittest.TestCase):
                     row["MeanFluencePerEventPerCm2"] = 0.0
             second = [dict(row, ProductionCutMm=0.1, Repeat=2) for row in spectra]
             spectra.extend(second)
+            spectra.extend(dict(row, HeightCm=0.5) for row in list(spectra))
             csv_path = output / "fluence.csv"
             write_summary_csv(csv_path, spectra, FLUENCE_CSV_FIELDS)
 
             plots = write_spectrum_plots(csv_path, spectra, output)
-            self.assertEqual([(material, model, particle) for material, model, particle, _ in plots],
-                             [("water", "option4", "photon"), ("water", "option4", "electron")])
-            for _, _, _, plot_path in plots:
+            self.assertEqual([(material, model, particle, height)
+                              for material, model, particle, height, _ in plots],
+                             [("water", "option4", particle, height)
+                              for particle in ("photon", "electron") for height in (0.5, 1)])
+            for _, _, _, _, plot_path in plots:
                 self.assertIn("<svg", plot_path.read_text(encoding="utf-8"))
             summary_path = output / "summary.md"
             write_summary_markdown(summary_path, [], [], output, spectrum_plots=plots)
             summary = summary_path.read_text(encoding="utf-8")
-            self.assertIn("fluence-spectrum-water-option4-photon.svg", summary)
-            self.assertIn("fluence-spectrum-water-option4-electron.svg", summary)
+            self.assertIn("fluence-spectrum-water-option4-photon-height-1cm.svg", summary)
+            self.assertIn("fluence-spectrum-water-option4-electron-height-1cm.svg", summary)
             self.assertIn("underflow and overflow are excluded", summary)
             self.assertIn("independent repeats", summary)
 
@@ -325,12 +354,15 @@ class CutStudyTests(unittest.TestCase):
             ):
                 rows.append({
                     "Material": "G4_WATER", "EMModel": "option4", "ProductionCutMm": 0.01,
+                    "HeightCm": 1,
                     "Repeat": 1, "Region": 0, "Particle": "gamma", "Bin": bin_id,
                     "LowerEnergyKeV": low, "UpperEnergyKeV": high,
                     "MeanFluencePerEventPerCm2": mean,
                 })
+            rows.extend(dict(row, HeightCm=0.5, MeanFluencePerEventPerCm2=
+                             row["MeanFluencePerEventPerCm2"] * 5) for row in list(rows))
             write_summary_csv(csv_path, rows, FLUENCE_CSV_FIELDS)
-            args = [str(csv_path), "G4_WATER", "option4", "gamma", str(output / "spectrum.svg")]
+            args = [str(csv_path), "G4_WATER", "option4", "gamma", str(output / "spectrum.svg"), "1"]
             script = PROJECT / "analysis" / "plot_fluence_spectrum.R"
             expression = (
                 f"commandArgs <- function(...) c({', '.join(json.dumps(arg) for arg in args)}); "
@@ -344,6 +376,10 @@ class CutStudyTests(unittest.TestCase):
             with captured.open(newline="", encoding="utf-8") as file:
                 segments = [[float(value) for value in row] for row in csv.reader(file)]
             self.assertEqual(segments, [[1.0, 2.0, 2.0, 2.0], [2.0, 4.0, 4.0, 4.0]])
+            result = subprocess.run(["Rscript", str(script), *args[:-1]],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Select a single height", result.stderr)
 
 
 if __name__ == "__main__":

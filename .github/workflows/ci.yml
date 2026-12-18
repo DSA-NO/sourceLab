@@ -74,6 +74,7 @@ jobs:
           fi
           ./scripts/run-isolated.sh micromamba geant4-sourceLab python tests/check_root_output.py "$output" phantom 100 --material G4_WATER
           ./scripts/run-micromamba.sh exec python -m unittest discover -s tests -p test_summarize_phantom.py -v
+          SOURCE_LAB_TEST_APP="$PWD/build-ci/sourceLab" ./scripts/run-micromamba.sh exec python -m unittest discover -s tests -p test_electron_steps.py -v
           ./scripts/run-micromamba.sh exec python analysis/summarize_phantom.py "$output" --output "$RUNNER_TEMP/sourceLab-report.txt"
           grep -q 'Events: 100' "$RUNNER_TEMP/sourceLab-report.txt"
 

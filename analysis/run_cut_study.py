@@ -13,6 +13,7 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from itertools import product
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ BUILD_DIR = PROJECT_ROOT / "build"
 APP = BUILD_DIR / "sourceLab"
 DEFAULT_MODELS = ("option4", "livermore", "penelope")
 DEFAULT_CUTS_MM = (0.1, 0.03, 0.01, 0.003)
+DEFAULT_HEIGHTS_CM = (1.0,)
 DEFAULT_BASE_SEED = 12345
 MAX_SEED = 2_147_483_646
 MATERIALS = {
@@ -71,6 +73,7 @@ class StudyJob:
     material: str
     model: str
     cut_mm: float
+    height_cm: float
     events: int
     tag: str
     macro: Path
@@ -97,7 +100,7 @@ def cut_label(cut_mm):
     return format(cut_mm, ".12g").replace(".", "p").replace("-", "m")
 
 
-def render_macro(content, *, cut_mm, tag, seed1, seed2, events=None):
+def render_macro(content, *, cut_mm, height_cm, tag, seed1, seed2, events=None):
     if re.search(r"(?m)^\s*/random/setSeeds(?:\s|$)", content):
         raise ValueError("Run macro must not override the study's random seeds.")
     cut_command = re.compile(r"(?m)^/run/setCut[ \t]+\S+[ \t]+\S+[ \t]*$")
@@ -119,6 +122,15 @@ def render_macro(content, *, cut_mm, tag, seed1, seed2, events=None):
     initialize_position = content.index("/control/execute setup-source-geometry.mac")
     if cut_position > initialize_position:
         raise ValueError("Production cut must be set before geometry initialization.")
+    setup = (PROJECT_ROOT / "macros" / "setup-source-geometry.mac").read_text(encoding="utf-8")
+    height_command = re.compile(r"(?m)^/sourceLab/geometry/phantomHeight[ \t]+\S+[ \t]+\S+[ \t]*$")
+    setup, height_count = height_command.subn(
+        f"/sourceLab/geometry/phantomHeight {height_cm} cm", setup
+    )
+    setup_command = re.compile(r"(?m)^/control/execute[ \t]+setup-source-geometry\.mac[ \t]*$")
+    content, setup_count = setup_command.subn(lambda _: setup.rstrip(), content)
+    if height_count != 1 or setup_count != 1:
+        raise ValueError("Expected exactly one geometry setup and one phantom height command.")
     return f"/random/setSeeds {seed1} {seed2}\n" + content
 
 
@@ -129,8 +141,9 @@ def macro_events(content):
     return int(matches[0])
 
 
-def job_seeds(base_seed, material, model, cut_mm, events, repeat):
-    identity = f"{base_seed}:{material}:{model}:{float(cut_mm).hex()}:{events}:{repeat}"
+def job_seeds(base_seed, material, model, cut_mm, height_cm, events, repeat):
+    identity = (f"{base_seed}:{material}:{model}:{float(cut_mm).hex()}:"
+                f"{float(height_cm).hex()}:{events}:{repeat}")
     digest = hashlib.sha256(identity.encode("ascii")).digest()
     return (
         int.from_bytes(digest[:8], "big") % MAX_SEED + 1,
@@ -139,7 +152,7 @@ def job_seeds(base_seed, material, model, cut_mm, events, repeat):
 
 
 def make_plan(models, cuts_mm, materials, events_override=None, repeats=1,
-              base_seed=DEFAULT_BASE_SEED):
+              base_seed=DEFAULT_BASE_SEED, heights_cm=DEFAULT_HEIGHTS_CM):
     jobs = []
     seen_seeds = set()
     seen_tags = set()
@@ -147,35 +160,36 @@ def make_plan(models, cuts_mm, materials, events_override=None, repeats=1,
         template_path = PROJECT_ROOT / "macros" / MATERIALS[material]["macro"]
         template = template_path.read_text(encoding="utf-8")
         events = events_override if events_override is not None else macro_events(template)
-        for model in models:
-            for cut_mm in cuts_mm:
-                for repeat in range(1, repeats + 1):
-                    tag = (
-                        f"cut-study-{material}-{model}-n{events}"
-                        f"-cut-{cut_label(cut_mm)}mm-rep{repeat}"
-                    )
-                    seed1, seed2 = job_seeds(base_seed, material, model, cut_mm, events, repeat)
-                    if (seed1, seed2) in seen_seeds:
-                        raise ValueError(f"Duplicate random seed pair for {tag}; change --base-seed.")
-                    if tag in seen_tags:
-                        raise ValueError(f"Duplicate run tag {tag}; check the selected cuts.")
-                    seen_seeds.add((seed1, seed2))
-                    seen_tags.add(tag)
-                    render_macro(template, cut_mm=cut_mm, tag=tag, events=events,
-                                 seed1=seed1, seed2=seed2)
-                    jobs.append(
-                        StudyJob(
-                            material=material,
-                            model=model,
-                            cut_mm=cut_mm,
-                            events=events,
-                            tag=tag,
-                            macro=template_path,
-                            repeat=repeat,
-                            seed1=seed1,
-                            seed2=seed2,
-                        )
-                    )
+        for model, cut_mm, height_cm, repeat in product(
+            models, cuts_mm, heights_cm, range(1, repeats + 1)
+        ):
+            tag = (
+                f"cut-study-{material}-{model}-n{events}"
+                f"-cut-{cut_label(cut_mm)}mm-height-{cut_label(height_cm)}cm-rep{repeat}"
+            )
+            seed1, seed2 = job_seeds(base_seed, material, model, cut_mm, height_cm, events, repeat)
+            if (seed1, seed2) in seen_seeds:
+                raise ValueError(f"Duplicate random seed pair for {tag}; change --base-seed.")
+            if tag in seen_tags:
+                raise ValueError(f"Duplicate run tag {tag}; check the selected cuts and heights.")
+            seen_seeds.add((seed1, seed2))
+            seen_tags.add(tag)
+            render_macro(template, cut_mm=cut_mm, height_cm=height_cm, tag=tag, events=events,
+                         seed1=seed1, seed2=seed2)
+            jobs.append(
+                StudyJob(
+                    material=material,
+                    model=model,
+                    cut_mm=cut_mm,
+                    height_cm=height_cm,
+                    events=events,
+                    tag=tag,
+                    macro=template_path,
+                    repeat=repeat,
+                    seed1=seed1,
+                    seed2=seed2,
+                )
+            )
     return jobs
 
 
@@ -205,6 +219,7 @@ def run_job(job, output_root, log_path, threads=None, events_override=None):
     macro_content = render_macro(
         template,
         cut_mm=job.cut_mm,
+        height_cm=job.height_cm,
         tag=job.tag,
         seed1=job.seed1,
         seed2=job.seed2,
@@ -282,6 +297,7 @@ def analyze_job(job, root_path, report_path):
         f"  Material: {metadata['PhantomMaterial']}\n"
         f"  EM model: {job.model}\n"
         f"  Production range cut: {job.cut_mm:g} mm\n"
+        f"  Source, wall and phantom height: {job.height_cm:g} cm\n"
         f"  Repeat: {job.repeat}\n"
         f"  Random seeds: {job.seed1} {job.seed2}\n\n"
         + format_report(
@@ -301,6 +317,7 @@ def analyze_job(job, root_path, report_path):
             "Material": metadata["PhantomMaterial"],
             "EMModel": job.model,
             "ProductionCutMm": job.cut_mm,
+            "HeightCm": job.height_cm,
             "Repeat": job.repeat,
             "Seed1": job.seed1,
             "Seed2": job.seed2,
@@ -340,7 +357,7 @@ def analyze_job(job, root_path, report_path):
         count, mean, stddev, stderr = stats
         spectrum_rows.append({
             "Tag": job.tag, "Material": metadata["PhantomMaterial"], "EMModel": job.model,
-            "ProductionCutMm": job.cut_mm, "Repeat": job.repeat, "Seed1": job.seed1,
+            "ProductionCutMm": job.cut_mm, "HeightCm": job.height_cm, "Repeat": job.repeat, "Seed1": job.seed1,
             "Seed2": job.seed2, "Region": region, "Particle": particle, "Bin": bin_id,
             "LowerEnergyKeV": bounds[0], "UpperEnergyKeV": None if bounds[1] < 0 else bounds[1],
             "Events": count, "MeanFluencePerEventPerCm2": mean * 100 if mean is not None else None,
@@ -372,6 +389,7 @@ CSV_FIELDS = (
     "Material",
     "EMModel",
     "ProductionCutMm",
+    "HeightCm",
     "Repeat",
     "Seed1",
     "Seed2",
@@ -410,7 +428,7 @@ CSV_FIELDS = (
 )
 
 FLUENCE_CSV_FIELDS = (
-    "Tag", "Material", "EMModel", "ProductionCutMm", "Repeat", "Seed1", "Seed2",
+    "Tag", "Material", "EMModel", "ProductionCutMm", "HeightCm", "Repeat", "Seed1", "Seed2",
     "Region", "Particle", "Bin", "LowerEnergyKeV", "UpperEnergyKeV", "Events",
     "MeanFluencePerEventPerCm2", "SampleStdDevPerCm2", "StdErrPerCm2",
     "RelativeStdErrPct", "TotalFluencePerCm2",
@@ -448,8 +466,8 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=(), spectrum_plot
         lines.extend([
             f"## Whole-phantom {label}",
             "",
-            f"| Material | EM model | Cut (mm) | Repeat | Mean whole-phantom {label}/event ({unit}) | Std. error ({unit}) | Relative error (%) | Report |",
-            "|---|---|---:|---:|---:|---:|---:|---|",
+            f"| Material | EM model | Cut (mm) | Height (cm) | Repeat | Mean whole-phantom {label}/event ({unit}) | Std. error ({unit}) | Relative error (%) | Report |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---|",
         ])
         for row in whole_phantom_rows:
             mean = row.get(score["mean"])
@@ -458,7 +476,7 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=(), spectrum_plot
             report_path = Path(row["ReportFile"]).relative_to(output_dir)
             lines.append(
                 f"| {row['Material']} | {row['EMModel']} | {row['ProductionCutMm']:g} "
-                f"| {row['Repeat']} "
+                f"| {row['HeightCm']:g} | {row['Repeat']} "
                 f"| {format_optional(mean, '.6e')} | {format_optional(stderr, '.6e')} "
                 f"| {format_optional(relative, '.3f')} "
                 f"| [{row['Tag']}]({report_path.as_posix()}) |"
@@ -466,7 +484,7 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=(), spectrum_plot
         lines.append("")
     if plots:
         for key, score in SCORES.items():
-            score_plots = [(material, path) for quantity, material, path in plots if quantity == key]
+            score_plots = [(material, height, path) for quantity, material, height, path in plots if quantity == key]
             if not score_plots:
                 continue
             label = score["label"]
@@ -477,10 +495,10 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=(), spectrum_plot
                 "standard error when available. Each region has its own vertical scale. "
                 "Repeats are plotted separately and can overlap.",
             ])
-            for material, plot_path in score_plots:
+            for material, height, plot_path in score_plots:
                 relative_path = plot_path.relative_to(output_dir).as_posix()
                 alt = "doses" if key == "dose" else label
-                lines.extend(["", f"### {material}", "", f"![{material} region {alt}]({relative_path})"])
+                lines.extend(["", f"### {material} - {height:g} cm", "", f"![{material} region {alt}]({relative_path})"])
             lines.append("")
     if spectrum_plots:
         lines.extend([
@@ -492,10 +510,10 @@ def write_summary_markdown(path, jobs, rows, output_dir, plots=(), spectrum_plot
             "Zero bins are omitted on the logarithmic axes, and "
             "underflow and overflow are excluded. Statistical uncertainties are in `fluence.csv`.",
         ])
-        for material, model, particle, plot_path in spectrum_plots:
+        for material, model, particle, height, plot_path in spectrum_plots:
             relative_path = plot_path.relative_to(output_dir).as_posix()
             lines.extend([
-                "", f"### {material} - {model} - {particle}", "",
+                "", f"### {material} - {model} - {particle} - {height:g} cm", "",
                 f"![{material} {model} {particle} fluence spectrum]({relative_path})",
             ])
         lines.append("")
@@ -511,20 +529,22 @@ def write_region_plots(csv_path, rows, output_dir):
     plots = []
     for key, score in SCORES.items():
         for material, config in MATERIALS.items():
-            if not any(row["Material"] == config["geant4"] and row["Region"] != "whole"
-                       and row.get(score["mean"]) is not None for row in rows):
-                continue
-            plot_path = output_dir / f"{key}-regions-{material}.svg"
-            result = subprocess.run(
-                ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_cut_study.R"),
-                 str(csv_path), config["geant4"], str(plot_path), key],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
-            )
-            if result.returncode:
-                raise RuntimeError(f"Failed to plot {material} region {score['label']}:\n{result.stdout}")
-            if not plot_path.is_file():
-                raise RuntimeError(f"Plotting {material} {score['label']} did not produce {plot_path}")
-            plots.append((key, material, plot_path))
+            for height in sorted({row["HeightCm"] for row in rows}):
+                if not any(row["Material"] == config["geant4"] and row["HeightCm"] == height
+                           and row["Region"] != "whole" and row.get(score["mean"]) is not None
+                           for row in rows):
+                    continue
+                plot_path = output_dir / f"{key}-regions-{material}-height-{cut_label(height)}cm.svg"
+                result = subprocess.run(
+                    ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_cut_study.R"),
+                     str(csv_path), config["geant4"], str(plot_path), key, str(height)],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+                )
+                if result.returncode:
+                    raise RuntimeError(f"Failed to plot {material} region {score['label']}:\n{result.stdout}")
+                if not plot_path.is_file():
+                    raise RuntimeError(f"Plotting {material} {score['label']} did not produce {plot_path}")
+                plots.append((key, material, height, plot_path))
     return plots
 
 
@@ -533,20 +553,21 @@ def write_spectrum_plots(csv_path, rows, output_dir):
     for material, config in MATERIALS.items():
         for model in DEFAULT_MODELS:
             for key, particle in (("photon", "gamma"), ("electron", "e-")):
-                if not any(row["Material"] == config["geant4"] and row["EMModel"] == model
-                           and row["Particle"] == particle for row in rows):
-                    continue
-                plot_path = output_dir / f"fluence-spectrum-{material}-{model}-{key}.svg"
-                result = subprocess.run(
-                    ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_fluence_spectrum.R"),
-                     str(csv_path), config["geant4"], model, particle, str(plot_path)],
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
-                )
-                if result.returncode:
-                    raise RuntimeError(f"Failed to plot {material} {model} {key} spectrum:\n{result.stdout}")
-                if not plot_path.is_file():
-                    raise RuntimeError(f"Plotting {material} {model} {key} spectrum did not produce {plot_path}")
-                plots.append((material, model, key, plot_path))
+                for height in sorted({row["HeightCm"] for row in rows}):
+                    if not any(row["Material"] == config["geant4"] and row["EMModel"] == model
+                               and row["Particle"] == particle and row["HeightCm"] == height for row in rows):
+                        continue
+                    plot_path = output_dir / f"fluence-spectrum-{material}-{model}-{key}-height-{cut_label(height)}cm.svg"
+                    result = subprocess.run(
+                        ["Rscript", str(PROJECT_ROOT / "analysis" / "plot_fluence_spectrum.R"),
+                         str(csv_path), config["geant4"], model, particle, str(plot_path), str(height)],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+                    )
+                    if result.returncode:
+                        raise RuntimeError(f"Failed to plot {material} {model} {key} spectrum:\n{result.stdout}")
+                    if not plot_path.is_file():
+                        raise RuntimeError(f"Plotting {material} {model} {key} spectrum did not produce {plot_path}")
+                    plots.append((material, model, key, height, plot_path))
     return plots
 
 
@@ -575,6 +596,10 @@ def parse_arguments(argv=None):
         choices=tuple(MATERIALS),
         default=list(MATERIALS),
         help="Phantom materials to run (default: water and tissue).",
+    )
+    parser.add_argument(
+        "--heights-cm", nargs="+", type=positive_float, default=list(DEFAULT_HEIGHTS_CM),
+        metavar="CM", help="Shared source, wall and phantom heights in cm (default: 1).",
     )
     parser.add_argument("--threads", type=positive_int, help="Geant4 worker threads per run.")
     parser.add_argument(
@@ -607,19 +632,23 @@ def parse_arguments(argv=None):
         parser.error("--models values must be unique")
     if len(set(args.materials)) != len(args.materials):
         parser.error("--materials values must be unique")
+    if len(set(args.heights_cm)) != len(args.heights_cm):
+        parser.error("--heights-cm values must be unique")
+    if any(not 0.5 <= height <= 10 for height in args.heights_cm):
+        parser.error("--heights-cm values must be between 0.5 and 10 cm")
     return args
 
 
 def main(argv=None):
     args = parse_arguments(argv)
     jobs = make_plan(args.models, args.cuts, args.materials, args.events,
-                     repeats=args.repeats, base_seed=args.base_seed)
+                     repeats=args.repeats, base_seed=args.base_seed, heights_cm=args.heights_cm)
     output_dir = resolve_output_dir(args.output_dir)
     if args.dry_run:
         print(f"Would run {len(jobs)} jobs into {output_dir}")
         for job in jobs:
             print(
-                f"{job.material:6} {job.model:9} cut={job.cut_mm:g} mm "
+                f"{job.material:6} {job.model:9} cut={job.cut_mm:g} mm height={job.height_cm:g} cm "
                 f"events={job.events} repeat={job.repeat} seeds={job.seed1},{job.seed2} "
                 f"tag={job.tag}"
             )
@@ -651,6 +680,7 @@ def main(argv=None):
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "output_directory": str(output_dir.resolve()),
         "cuts_mm": args.cuts,
+        "heights_cm": args.heights_cm,
         "models": args.models,
         "materials": args.materials,
         "threads": args.threads,

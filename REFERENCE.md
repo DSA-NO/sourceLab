@@ -53,13 +53,13 @@ Explicit source and geometry names make the intended simulation clear; `run-simp
 
 ## Source and phantom geometry
 
-The default geometry is a 30 cm cubic `G4_AIR` world (density 0.00120479 g/cm3) containing three concentric, centered regions: a 5 cm tall metallic Cs-137 cylinder (radius 2.375 mm, density 1.873 g/cm3), an open-ended `G4_STAINLESS-STEEL` cylindrical wall (density 8 g/cm3, 0.8 mm radial thickness), and a `G4_WATER` annular phantom (density 1 g/cm3, outer radius 33.210 mm, height 5 cm). The Cs-137 material uses a single Cs-137 isotope. All three regions have the same height.
+The default geometry is a 30 cm cubic `G4_AIR` world (density 0.00120479 g/cm3) containing three concentric, centered regions: a 1 cm tall metallic Cs-137 cylinder (radius 2.375 mm, density 1.873 g/cm3), an open-ended `G4_STAINLESS-STEEL` cylindrical wall (density 8 g/cm3, 0.8 mm radial thickness), and a `G4_WATER` annular phantom (density 1 g/cm3, outer radius 33.210 mm, height 1 cm). The Cs-137 material uses a single Cs-137 isotope. All three regions have the same height. The former 5 cm height must now be selected explicitly; it is the height specified by the NORDOS task.
 
 The dimensions and phantom material can be set before `/run/initialize` through `/sourceLab/geometry/*`:
 
 ```tcl
 /sourceLab/geometry/worldSize 30 cm
-/sourceLab/geometry/phantomHeight 5 cm
+/sourceLab/geometry/phantomHeight 1 cm
 /sourceLab/geometry/sourceRadius 2.375 mm
 /sourceLab/geometry/sourceShellThickness 0.8 mm
 /sourceLab/geometry/phantomMaterial G4_WATER
@@ -70,7 +70,7 @@ The allowed ranges are inclusive:
 | Parameter | Range |
 |---|---|
 | `worldSize` (cube side) | 10 cm–1 m |
-| `phantomHeight` | 1–10 cm |
+| `phantomHeight` | 0.5–10 cm |
 | `sourceRadius` | 1–10 mm |
 | `sourceShellThickness` | 0.1–20 mm |
 
@@ -91,6 +91,11 @@ overflow. The total includes both. Electron spectra can depend on step size
 and production cuts; convergence should be tested. The `fluence_statistics`
 ROOT tree holds per-event statistical moments for each annulus and energy bin;
 see [ANALYSIS.md](ANALYSIS.md) for units and interpretation.
+
+For an optional passive diagnostic, `/sourceLab/diagnostic/electronSteps true`
+before initialization records electron step-length histograms in the phantom.
+It does not impose a step limit or change transport. See [ANALYSIS.md](ANALYSIS.md)
+for the example macro, ROOT schema, and report.
 
 The default runs sample Cs-137 ions uniformly throughout the inner source cylinder. SourceLab configures the GPS position as a centered, unconfined cylinder and synchronizes its radius and half-height with the geometry. Particle identity, energy, and direction remain configurable with GPS commands. At the start of every run, all GPS sources must match the source cylinder; conflicting `/gps/pos/*` settings are rejected, not silently replaced. Additional GPS sources must also be configured to match.
 

@@ -217,6 +217,7 @@ class SourceLabRunAction : public G4UserRunAction
     SourceLabScoreStatistics fScoreStatistics;
     SourceLabFluenceStatistics fFluenceStatistics;
     G4int fFluenceStatisticsNtupleId = -1;
+    G4int fElectronStepsNtupleId = -1;
 
     /// Per-region statistics (Welford's algorithm for each of 5 regions).
     std::array<SourceLabScoreStatistics, kWaterRegionCount> fRegionStatistics{};

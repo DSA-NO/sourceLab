@@ -69,7 +69,7 @@ foreach(macro run-simple.mac run-cs137-water-annulus.mac run-cs137-tissue-annulu
     string(REGEX REPLACE ".*Position: \\(([^,]+),([^,]+),([^\\)]+)\\)$" "\\2" y "${primary}")
     string(REGEX REPLACE ".*Position: \\(([^,]+),([^,]+),([^\\)]+)\\)$" "\\3" z "${primary}")
     if(x LESS -2.376 OR x GREATER 2.376 OR y LESS -2.376 OR y GREATER 2.376
-        OR z LESS -25.001 OR z GREATER 25.001)
+        OR z LESS -5.001 OR z GREATER 5.001)
       message(FATAL_ERROR "${macro}: primary position outside the cylinder's bounding box: ${primary}")
     endif()
     foreach(axis x y)
@@ -80,10 +80,10 @@ foreach(macro run-simple.mac run-cs137-water-annulus.mac run-cs137-tissue-annulu
         math(EXPR ${axis}_high "${${axis}_high} + 1")
       endif()
     endforeach()
-    if(z LESS -20)
+    if(z LESS -4)
       math(EXPR z_low "${z_low} + 1")
     endif()
-    if(z GREATER 20)
+    if(z GREATER 4)
       math(EXPR z_high "${z_high} + 1")
     endif()
   endforeach()
@@ -191,7 +191,7 @@ file(WRITE "${TEST_DIR}/multiple-sources.mac"
   "/sourceLab/geometry/sourceRadius 5 mm\n/run/initialize\n"
   "/gps/particle gamma\n/gps/energy 1 MeV\n/gps/source/add 1\n"
   "/gps/particle gamma\n/gps/energy 1 MeV\n/gps/pos/type Volume\n"
-  "/gps/pos/shape Cylinder\n/gps/pos/radius 5 mm\n/gps/pos/halfz 2.5 cm\n"
+  "/gps/pos/shape Cylinder\n/gps/pos/radius 5 mm\n/gps/pos/halfz 0.5 cm\n"
   "/gps/source/set 0\n/run/beamOn 2\n")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env G4RUN_MANAGER_TYPE=Serial "LAB_OUTPUT_DIR=${TEST_DIR}/output"
